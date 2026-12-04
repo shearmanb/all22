@@ -20,6 +20,7 @@
 const csvImport = require('../../combine/lib/csv-import');
 const underdogIds = require('../../combine/lib/underdog-ids');
 const players = require('../../../lib/players');
+const { theilSen } = require('./fit');
 
 function normPos(p) {
   const s = String(p || '').trim().toUpperCase().replace(/\d+$/, '');
@@ -114,7 +115,7 @@ function parseSalaries(text) {
       nick: col(/^nickname$/), first: col(/^first ?name$/), last: col(/^last ?name$/),
       name: col(/^(name|player|player ?name)$/), pos: col(/^(position|pos)$/), team: col(/^(team|tm|teamabbrev|team ?abbrev(iation)?)$/),
       opp: col(/^opp(onent)?$/), salary: col(/^salary$/), injury: col(/^injury ?indicator$/),
-      slot: col(/^roster ?position$/),
+      slot: col(/^roster ?position$/), id: col(/^id$/), fppg: col(/^fppg$/), played: col(/^played$/),
     };
     for (const r of table.slice(headerIdx + 1)) {
       const cell = (i) => (i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '');
@@ -126,10 +127,16 @@ function parseSalaries(text) {
       const name = players.display(cell(c.nick) || cell(c.name) || [first, last].filter(Boolean).join(' '));
       const salary = num(cell(c.salary));
       if (!name || salary === null || salary <= 0) continue;
+      // FanDuel's season average is a second opinion on the projection; a
+      // player who hasn't played has no average, not an average of zero.
+      const fppg = num(cell(c.fppg));
+      const played = num(cell(c.played));
       out.push({
         name, position: normPos(cell(c.pos)),
         team: players.primaryTeam(cell(c.team)) || cell(c.team).toUpperCase(),
         opp: cell(c.opp).toUpperCase(), salary, injury: cell(c.injury).toUpperCase(),
+        id: cell(c.id) || null,
+        fppg: fppg !== null && played !== 0 ? fppg : null,
       });
     }
   } else {
@@ -146,7 +153,7 @@ function parseSalaries(text) {
       const nameTokens = tokens.filter((t) => !players.isPosition(t) && t !== teamTok && !/^\$?[\d.]+$/.test(t));
       const name = players.display(nameTokens.join(' '));
       if (!name) continue;
-      out.push({ name, position, team: teamTok ? players.primaryTeam(teamTok) : '', opp: '', salary, injury: '' });
+      out.push({ name, position, team: teamTok ? players.primaryTeam(teamTok) : '', opp: '', salary, injury: '', id: null, fppg: null });
     }
   }
   if (!out.length) throw new Error('No players with a salary were found in the FanDuel file. It needs a Salary column (FanDuel\'s "Download players list" CSV) or one "Name $9,200" per line.');
@@ -163,7 +170,17 @@ function perK(fpts, salary) {
 //   { rows: [{ rank, name, position, team, opp, fpts, salary, value, injury, fd_name }],
 //     no_salary: [{ rank, name, position, team, fpts }],   projected, not on the slate
 //     no_projection: [{ name, position, team, salary }] }  on the slate, not projected
-function build(projectionsText, salariesText) {
+// opts.fppgWeight (0..1): how much of FanDuel's own season average (FPPG) to
+// blend into the projection. 0 = Fantasy Points alone. A player with no FPPG
+// keeps Fantasy Points' number. Each row keeps both inputs (fp_fpts, fppg) so
+// the results check can score them separately.
+function blend(fp, fppg, w) {
+  if (!(w > 0) || fppg === null || fppg === undefined) return fp;
+  return Math.round(((1 - w) * fp + w * fppg) * 100) / 100;
+}
+
+function build(projectionsText, salariesText, opts) {
+  const w = Math.min(1, Math.max(0, Number((opts || {}).fppgWeight) || 0));
   const proj = parseProjections(projectionsText);
   const fd = parseSalaries(salariesText);
   const index = underdogIds.buildIndex(fd);
@@ -190,18 +207,52 @@ function build(projectionsText, salariesText) {
     }
     taken.add(idx);
     const s = fd[idx];
+    const fpts = blend(p.fpts, s.fppg, w);
     rows.push({
       rank: p.rank, name: p.name, position: p.position || s.position, team: p.team || s.team,
-      opp: s.opp || p.opp, fpts: p.fpts, salary: s.salary, value: perK(p.fpts, s.salary),
+      opp: s.opp || p.opp, fpts, salary: s.salary, value: perK(fpts, s.salary),
       injury: s.injury, fd_name: players.key(s.name) === players.key(p.name) ? null : s.name,
-      fd_idx: idx,
+      fd_idx: idx, fd_id: s.id, fp_fpts: p.fpts, fppg: s.fppg,
     });
   }
+  priceFit(rows);
   const noProjection = fd
     .filter((_, i) => !taken.has(i))
     .sort((a, b) => b.salary - a.salary)
     .map((s) => ({ name: s.name, position: s.position, team: s.team, salary: s.salary }));
-  return { rows, no_salary: noSalary, no_projection: noProjection };
+  return { rows, no_salary: noSalary, no_projection: noProjection, fppg_weight: w };
 }
 
-module.exports = { parseProjections, parseSalaries, perK, build, normPos, defenseTeam };
+// Points above price. Points per $1K flatters cheap players (2.5x on a
+// $4,500 punt beats 2.2x on a $9,000 stud, yet the stud brings the points), so
+// each position also gets a line of expected projection for its salary across
+// the slate, and a player's `over` is how far his projection sits above
+// (+) or below (-) that line. Theil-Sen, as in the FD-vs-DK exchange rate:
+// the players this column exists to find ARE the outliers, and least squares
+// would bend toward them. Ruled-out players don't shape the line (their
+// projections are near zero for a reason) but still get a number. A position
+// with too few players borrows the line through every non-defense player.
+const MIN_FIT = 5;
+function isOut(r) { return r.injury === 'O' || r.injury === 'IR'; }
+function priceFit(rows) {
+  const pts = (list) => list.filter((r) => !isOut(r)).map((r) => ({ x: r.salary, y: r.fpts }));
+  const pooledList = rows.filter((r) => r.position !== 'DST');
+  const pooled = pts(pooledList).length >= MIN_FIT ? theilSen(pts(pooledList)) : null;
+  const byPos = new Map();
+  for (const r of rows) { if (!byPos.has(r.position)) byPos.set(r.position, []); byPos.get(r.position).push(r); }
+  const fits = {};
+  for (const [pos, list] of byPos) {
+    const own = pts(list).length >= MIN_FIT ? theilSen(pts(list)) : null;
+    const fit = own || (pos !== 'DST' ? pooled : null);
+    if (fit) fits[pos || '?'] = { slope: fit.slope, intercept: fit.intercept, n: list.length, pooled: !own };
+    for (const r of list) {
+      if (!fit) { r.exp_fpts = null; r.over = null; continue; }
+      const exp = fit.slope * r.salary + fit.intercept;
+      r.exp_fpts = Math.round(exp * 10) / 10;
+      r.over = Math.round((r.fpts - exp) * 10) / 10;
+    }
+  }
+  return fits;
+}
+
+module.exports = { parseProjections, parseSalaries, perK, build, normPos, defenseTeam, blend, priceFit };

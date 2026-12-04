@@ -60,8 +60,17 @@
     return inj === 'O' || inj === 'IR';
   }
 
+  // Stacks: a QB plus his own pass-catchers (WR/TE) score together, so a
+  // lineup can be required to carry one. stack.min is how many teammates the
+  // QB needs (1 = a stack, 2 = a double stack); stack.locked is the rows
+  // already in the lineup, whose QB and receivers count toward it.
+  var CATCHERS = { WR: true, TE: true };
+
   // rows: Pay Dirt's table rows [{ name, fd_name, position, team, opp, salary, fpts, injury }]
-  // opts: { budget, slots, exclude: [names], limit, skipOut (default true) }
+  // opts: { budget, slots, exclude: [names], limit, skipOut (default true),
+  //         stack: { min: 0|1|2, locked: [rows] },
+  //         noDefenseClash: true → never pair a defense with players it faces
+  //           (locked rows count) }
   // Returns { combos: [{ players: [{ slot, ...row }], salary, fpts, left }],
   //           slots, budget, truncated, cheapest, error }
   function fill(rows, opts) {
@@ -70,7 +79,29 @@
     var slots = expandSlots(opts.slots);
     var limit = Math.max(1, Math.round(Number(opts.limit)) || DEFAULT_LIMIT);
     var skipOut = opts.skipOut !== false;
-    var result = { combos: [], slots: slots, budget: budget, truncated: false, cheapest: null, error: null };
+    var result = { combos: [], slots: slots, budget: budget, truncated: false, cheapest: null, error: null, stack: 0 };
+    var stackMin = Math.max(0, Math.min(3, Math.round(Number(opts.stack && opts.stack.min)) || 0));
+    var locked = (opts.stack && opts.stack.locked) || [];
+    var lockedQb = null, lockedMates = {};
+    locked.forEach(function (r) {
+      if (!r) return;
+      if (r.position === 'QB') lockedQb = r;
+      if (CATCHERS[r.position] && r.team) lockedMates[r.team] = (lockedMates[r.team] || 0) + 1;
+    });
+    if (stackMin) {
+      if (!lockedQb && slots.indexOf('QB') < 0) {
+        result.error = 'A stack needs a quarterback: add your QB to the lineup, or leave the QB slot open.';
+        return result;
+      }
+      result.stack = stackMin;
+    }
+    // A defense scores on the other team's mistakes, so it and that team's
+    // players pull against each other.
+    var noClash = !!opts.noDefenseClash;
+    var lockedDst = null, lockedTeams = {};
+    locked.forEach(function (r) { if (!r) return; if (r.position === 'DST') lockedDst = r; else if (r.team) lockedTeams[r.team] = true; });
+    // How many slots from i on could still take a pass-catcher.
+    var catcherSlotsAhead = [];
 
     if (!isFinite(budget) || budget <= 0) { result.error = 'Enter the dollars you have left.'; return result; }
     if (!slots.length) { result.error = 'Pick at least one open slot.'; return result; }
@@ -207,6 +238,12 @@
       return Math.min(a, b);
     }
 
+    for (var cs = n; cs >= 0; cs--) {
+      catcherSlotsAhead[cs] = cs === n ? 0 : catcherSlotsAhead[cs + 1] + (['WR', 'TE', 'FLEX'].indexOf(slots[cs]) >= 0 ? 1 : 0);
+    }
+    var stackQb = lockedQb;  // the lineup's QB once known
+    var stackHave = 0;       // his teammates at WR/TE chosen so far (locked ones included)
+    if (lockedQb) stackHave = lockedMates[lockedQb.team] || 0;
     var found = [];          // top combos, best first
     var nodes = 0;
     var chosen = new Array(n);
@@ -231,7 +268,11 @@
 
     function dfs(i, fpts, salary) {
       if (result.truncated) return;
-      if (i === n) { record(fpts, salary); return; }
+      if (i === n) {
+        if (stackMin && (!stackQb || stackHave < stackMin)) return;
+        record(fpts, salary);
+        return;
+      }
       var list = cands[i];
       // A slot of the same type as the one before it shares its list: drawing
       // strictly later in it is what keeps {A, B} from also appearing as {B, A}.
@@ -250,11 +291,26 @@
         // player, so WR=A/FLEX=B and WR=B/FLEX=A are one lineup, found once.
         var prev = lastIdx.hasOwnProperty(c.pos) ? lastIdx[c.pos] : -1;
         if (c.idx <= prev) continue;
+        if (noClash) {
+          var dst = c.row.position === 'DST' ? c.row : lockedDst;
+          if (c.row.position === 'DST') {
+            if (c.row.opp && (lockedTeams[c.row.opp] || chosen.slice(0, i).some(function (x) { return x && x.row.team === c.row.opp; }))) continue;
+          } else if (dst && dst.opp && c.row.team === dst.opp) continue;
+        }
+        // Stack: once the QB is known, a branch that can no longer collect
+        // enough of his receivers in the slots left is dead.
+        var prevQb = stackQb, prevHave = stackHave;
+        if (stackMin) {
+          if (c.row.position === 'QB') { stackQb = c.row; stackHave = 0; }
+          else if (stackQb && CATCHERS[c.row.position] && c.row.team && c.row.team === stackQb.team) stackHave++;
+          if (stackQb && stackHave + catcherSlotsAhead[i + 1] < stackMin) { stackQb = prevQb; stackHave = prevHave; continue; }
+        }
         chosen[i] = c;
         pickedK[i] = k;
         lastIdx[c.pos] = c.idx;
         dfs(i + 1, fpts + c.row.fpts, salary + c.row.salary);
         if (prev < 0) delete lastIdx[c.pos]; else lastIdx[c.pos] = prev;
+        stackQb = prevQb; stackHave = prevHave;
         if (result.truncated) return;
       }
     }
@@ -270,7 +326,109 @@
       .map(function (s) { return (counts[s] > 1 ? counts[s] + ' ' : '') + SLOT_LABELS[s]; }).join(' + ');
   }
 
+  // The best QB stacks on the slate: each QB with one (size 1) or two (size 2)
+  // of his own WR/TE. Ranked by points above price (the rows' `over`) summed —
+  // a stack is worth playing when the group beats what its salaries say, not
+  // just when it projects a lot — with total projection breaking ties. Rows
+  // without an `over` count it as 0. Ruled-out players are left out.
+  function bestStacks(rows, opts) {
+    opts = opts || {};
+    var size = opts.size === 2 ? 2 : 1;
+    var limit = Math.max(1, Math.round(Number(opts.limit)) || 10);
+    var skipOut = opts.skipOut !== false;
+    var ok = (rows || []).filter(function (r) { return r && r.team && isFinite(Number(r.salary)) && isFinite(Number(r.fpts)) && !(skipOut && isOut(r)); });
+    var mates = {};
+    ok.forEach(function (r) { if (CATCHERS[r.position]) (mates[r.team] = mates[r.team] || []).push(r); });
+    var out = [];
+    function over(r) { return isFinite(Number(r.over)) && r.over !== null ? Number(r.over) : 0; }
+    ok.forEach(function (qb) {
+      if (qb.position !== 'QB') return;
+      var m = mates[qb.team] || [];
+      function push(group) {
+        var all = [qb].concat(group);
+        var sal = 0, pts = 0, ov = 0;
+        all.forEach(function (r) { sal += Number(r.salary); pts += Number(r.fpts); ov += over(r); });
+        out.push({ players: all, salary: sal, fpts: Math.round(pts * 10) / 10, over: Math.round(ov * 10) / 10, value: Math.round(pts / (sal / 1000) * 100) / 100 });
+      }
+      for (var a = 0; a < m.length; a++) {
+        if (size === 1) { push([m[a]]); continue; }
+        for (var b = a + 1; b < m.length; b++) push([m[a], m[b]]);
+      }
+    });
+    out.sort(function (x, y) { return (y.over - x.over) || (y.fpts - x.fpts) || (x.salary - y.salary); });
+    return out.slice(0, limit);
+  }
+
+  // Players in a lineup who face its own defense — points for one are points
+  // against the other. Returns their names ([] when there's no conflict).
+  function defenseConflicts(players) {
+    var d = (players || []).filter(function (p) { return p && p.position === 'DST'; })[0];
+    if (!d || !d.team) return [];
+    return players.filter(function (p) { return p && p.position !== 'DST' && p.team && p.team === d.opp; })
+      .map(function (p) { return p.name; });
+  }
+
+  // ---------- the lineup being built (tap players in the table) ----------
+  // A lineup is FanDuel's nine slots in order; each holds a table row or null.
+  var LINEUP_SLOTS = ['QB', 'RB', 'RB', 'WR', 'WR', 'WR', 'TE', 'FLEX', 'DST'];
+  function emptyLineup() { return LINEUP_SLOTS.map(function () { return null; }); }
+
+  // Where a player goes: the first open slot of his own position, else Flex.
+  // Returns the slot index, or -1 when he's already in or nothing fits him.
+  function placeFor(lineup, row) {
+    if (!row) return -1;
+    var k = nameKey(row.name);
+    for (var i = 0; i < lineup.length; i++) if (lineup[i] && nameKey(lineup[i].name) === k) return -1;
+    var flex = -1;
+    for (var j = 0; j < LINEUP_SLOTS.length; j++) {
+      if (lineup[j]) continue;
+      var slot = LINEUP_SLOTS[j];
+      if (slot === 'FLEX') { if (flex < 0 && SLOT_POSITIONS.FLEX.indexOf(row.position) >= 0) flex = j; continue; }
+      if (slot === row.position) return j;
+    }
+    return flex;
+  }
+
+  // Totals, and what's still open in the shape fill() takes.
+  function lineupSummary(lineup) {
+    var salary = 0, fpts = 0, filled = [], open = {};
+    lineup.forEach(function (r, i) {
+      if (r) { salary += Number(r.salary) || 0; fpts += Number(r.fpts) || 0; filled.push(r); }
+      else open[LINEUP_SLOTS[i]] = (open[LINEUP_SLOTS[i]] || 0) + 1;
+    });
+    return { salary: salary, left: SALARY_CAP - salary, fpts: Math.round(fpts * 100) / 100, filled: filled, open: open, full: filled.length === LINEUP_SLOTS.length };
+  }
+
+  // FanDuel's lineup upload: one header row of slot labels, then one row of
+  // player Ids (from FanDuel's own players-list CSV) per lineup. Lineups with
+  // an empty slot or a player without an Id can't be uploaded and are listed.
+  function fanduelCsv(lineups) {
+    var rows = ['QB,RB,RB,WR,WR,WR,TE,FLEX,DEF'];
+    var skipped = [];
+    (lineups || []).forEach(function (l) {
+      var players = l.players || [];
+      var ids = [];
+      var bad = null;
+      LINEUP_SLOTS.forEach(function (slot, i) {
+        var p = players[i];
+        if (!p) { bad = bad || 'an empty ' + SLOT_LABELS[slot] + ' slot'; return; }
+        if (!p.fd_id) { bad = bad || 'no FanDuel Id for ' + p.name; return; }
+        ids.push(String(p.fd_id).replace(/[",\r\n]/g, ''));
+      });
+      if (bad) skipped.push({ name: l.name || 'lineup', why: bad });
+      else rows.push(ids.join(','));
+    });
+    return { csv: rows.join('\r\n') + '\r\n', count: rows.length - 1, skipped: skipped };
+  }
+
   return {
+    LINEUP_SLOTS: LINEUP_SLOTS,
+    emptyLineup: emptyLineup,
+    placeFor: placeFor,
+    lineupSummary: lineupSummary,
+    fanduelCsv: fanduelCsv,
+    bestStacks: bestStacks,
+    defenseConflicts: defenseConflicts,
     SLOT_ORDER: SLOT_ORDER,
     SLOT_LABELS: SLOT_LABELS,
     SLOT_POSITIONS: SLOT_POSITIONS,

@@ -16,6 +16,7 @@ const adpCollect = require('./features/adp/lib/collect');
 const adpIngestRouter = require('./features/adp/ingest');
 const rankingsAutopull = require('./features/combine/lib/autopull');
 const features = require('./features');
+const paydirtScore = require('./features/paydirt/lib/autoscore');
 
 const app = express();
 
@@ -113,6 +114,10 @@ async function start() {
   // list is empty or today's sets are already captured).
   rankingsAutopull.ensurePulled();
   setInterval(() => rankingsAutopull.ensurePulled(), 6 * 60 * 60 * 1000).unref();
+  // Pay Dirt: score any finished week's slates from Sleeper's stats (no-op
+  // once scored; a miss is retried on the next run).
+  paydirtScore.ensureScored();
+  setInterval(() => paydirtScore.ensureScored(), 6 * 60 * 60 * 1000).unref();
   app.listen(port, () => console.log(`all22 listening on port ${port}`));
 }
 

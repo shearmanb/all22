@@ -23,32 +23,11 @@
 const underdogIds = require('../../combine/lib/underdog-ids');
 const players = require('../../../lib/players');
 const value = require('./value');
+const { theilSen, median } = require('./fit');
 
 const FD_CAP = 60000;
 const DK_CAP = 50000;
 const MIN_FIT = 5;
-
-function median(xs) {
-  const s = xs.slice().sort((a, b) => a - b);
-  const n = s.length;
-  if (!n) return null;
-  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
-}
-
-// Theil–Sen line through points [{x, y}]. null when every x is the same.
-function theilSen(pts) {
-  const slopes = [];
-  for (let i = 0; i < pts.length; i++) {
-    for (let j = i + 1; j < pts.length; j++) {
-      const dx = pts[j].x - pts[i].x;
-      if (dx !== 0) slopes.push((pts[j].y - pts[i].y) / dx);
-    }
-  }
-  if (!slopes.length) return null;
-  const slope = median(slopes);
-  const intercept = median(pts.map((p) => p.y - slope * p.x));
-  return { slope, intercept, n: pts.length };
-}
 
 // fdText / dkText: the two salary files as stored. built: value.build()'s
 // result for the slate (its rows carry fd_idx, so a projection rides along
@@ -91,6 +70,7 @@ function compare(fdText, dkText, built) {
       fd_pct: Math.round((f.salary / FD_CAP) * 1000) / 10,
       dk_pct: Math.round((d.salary / DK_CAP) * 1000) / 10,
       fpts: fpts.has(fi) ? fpts.get(fi) : null,
+      fd_idx: fi,
       dk_name: f.position === 'DST' || players.key(d.name) === players.key(f.name) ? null : d.name,
     });
   });

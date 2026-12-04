@@ -7,12 +7,34 @@ const value = require('./lib/value');
 const underdogQuick = require('../combine/lib/underdog-quick');
 const arb = require('./lib/arb');
 const dk = require('./lib/dk');
+const results = require('./lib/results');
+const autoscore = require('./lib/autoscore');
+const settings = require('../../lib/settings');
 
 const router = express.Router();
 const hasDb = () => Boolean(process.env.DATABASE_URL);
 
-function compute(projections, salaries, dkSalaries) {
-  const out = value.build(projections, salaries);
+// Pay Dirt's dials (settings 'paydirt.options'), editable on the page:
+//   fppg_weight   share of FanDuel's season average blended into the projection
+//                 (0 = Fantasy Points alone). Provisional default 0.2 until the
+//                 results check has enough scored slates to suggest one.
+//   dk_badge_pct  how far (%) a player's FD-vs-DK edge must be before the main
+//                 table badges him.
+const DEFAULT_OPTIONS = { fppg_weight: 0.2, dk_badge_pct: 5 };
+function cleanOptions(o) {
+  const src = o && typeof o === 'object' ? o : {};
+  const w = Number(src.fppg_weight);
+  const b = Number(src.dk_badge_pct);
+  return {
+    fppg_weight: Number.isFinite(w) ? Math.min(1, Math.max(0, Math.round(w * 100) / 100)) : DEFAULT_OPTIONS.fppg_weight,
+    dk_badge_pct: Number.isFinite(b) ? Math.min(50, Math.max(0, b)) : DEFAULT_OPTIONS.dk_badge_pct,
+  };
+}
+async function getOptions() { return cleanOptions(await settings.get('paydirt.options', DEFAULT_OPTIONS)); }
+
+function compute(projections, salaries, dkSalaries, opts) {
+  opts = opts || {};
+  const out = value.build(projections, salaries, { fppgWeight: opts.fppgWeight });
   const meta = underdogQuick.detectMeta(projections);
   out.week = meta.week;
   out.season = meta.season;
@@ -22,18 +44,22 @@ function compute(projections, salaries, dkSalaries) {
   if (dkSalaries && String(dkSalaries).trim()) {
     try { out.arb = arb.compare(salaries, dkSalaries, out); } catch (e) { out.arb_error = e.message; }
   }
+  // What the slate actually scored, once Sleeper has the week's stats.
+  if (Array.isArray(opts.actuals) && opts.actuals.length) out.results = results.score(out.rows, opts.actuals);
   return out;
 }
 
 // Build the table from two uploaded files without saving anything.
 // Body: { projections, salaries }.
-router.post('/build', (req, res) => {
+router.post('/build', async (req, res) => {
   try {
     const { projections, salaries } = req.body || {};
     if (!projections || !String(projections).trim()) return res.status(400).json({ ok: false, error: 'Choose the Fantasy Points projections file first (step 1).' });
     if (!salaries || !String(salaries).trim()) return res.status(400).json({ ok: false, error: 'Choose the FanDuel salaries file or paste them (step 2).' });
     let data;
-    try { data = compute(String(projections), String(salaries)); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
+    const options = await getOptions();
+    try { data = compute(String(projections), String(salaries), null, { fppgWeight: options.fppg_weight }); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
+    data.options = options;
     res.json({ ok: true, data });
   } catch (err) {
     console.error(`POST /api/paydirt/build: ${err.message}`);
@@ -58,7 +84,8 @@ router.post('/slates', async (req, res) => {
     if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saving slates needs a database (DATABASE_URL is not set).' });
     const { projections, salaries } = req.body || {};
     let data;
-    try { data = compute(String(projections || ''), String(salaries || '')); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
+    const options = await getOptions();
+    try { data = compute(String(projections || ''), String(salaries || ''), null, { fppgWeight: options.fppg_weight }); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
     const name = String((req.body || {}).name || '').trim() || (data.week ? `FanDuel Week ${data.week}` : 'FanDuel slate');
     const { rows } = await pool.query(
       'INSERT INTO dfs_slates (name, nfl_week, season, projections, salaries) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, nfl_week, season, created_at',
@@ -77,12 +104,14 @@ router.post('/slates', async (req, res) => {
 // { status, error } or { data }.
 async function loadSlate(id) {
   const { rows } = await pool.query(
-    'SELECT id, name, nfl_week, season, created_at, projections_at, projections, salaries, dk_salaries, dk_source, dk_at FROM dfs_slates WHERE id = $1', [id]
+    `SELECT id, name, nfl_week, season, created_at, projections_at, projections, salaries, dk_salaries, dk_source, dk_at,
+            actuals, actuals_source, actuals_at FROM dfs_slates WHERE id = $1`, [id]
   );
   if (!rows.length) return { status: 404, error: 'That saved slate no longer exists.' };
   const s = rows[0];
+  const options = await getOptions();
   let data;
-  try { data = compute(s.projections, s.salaries, s.dk_salaries); } catch (e) { return { status: 400, error: `That saved slate could not be read: ${e.message}` }; }
+  try { data = compute(s.projections, s.salaries, s.dk_salaries, { fppgWeight: options.fppg_weight, actuals: s.actuals }); } catch (e) { return { status: 400, error: `That saved slate could not be read: ${e.message}` }; }
   const since = s.projections_at || s.created_at;
   const { rows: newer } = await pool.query(
     `SELECT id, name, nfl_week, file_modified, created_at FROM fp_rankings_files
@@ -92,7 +121,10 @@ async function loadSlate(id) {
     [since, s.projections, s.nfl_week]
   );
   data.slate = { id: s.id, name: s.name, nfl_week: s.nfl_week, season: s.season, created_at: s.created_at, projections_at: since,
-    dk_source: s.dk_salaries ? s.dk_source : null, dk_at: s.dk_salaries ? s.dk_at : null };
+    dk_source: s.dk_salaries ? s.dk_source : null, dk_at: s.dk_salaries ? s.dk_at : null,
+    actuals_source: s.actuals ? s.actuals_source : null, actuals_at: s.actuals ? s.actuals_at : null,
+    season_guess: autoscore.slateSeason(s) };
+  data.options = options;
   data.newer_projections = newer[0] || null;
   return { data };
 }
@@ -193,6 +225,127 @@ router.delete('/slates/:id/dk', async (req, res) => {
   } catch (err) {
     console.error(`DELETE /api/paydirt/slates/:id/dk: ${err.message}`);
     res.status(500).json({ ok: false, error: 'Could not remove the DraftKings salaries.' });
+  }
+});
+
+// ---------- results (what the slate actually scored) ----------
+
+// Score a slate now from Sleeper's stats (also re-scores, e.g. after Sleeper's
+// mid-week stat corrections). Body: { week?, season? } — needed only when the
+// slate's projections file didn't say which week it was.
+router.post('/slates/:id/actuals', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saved slates need a database.' });
+    try { await autoscore.scoreSlate(req.params.id, req.body || {}); } catch (e) {
+      console.error(`POST /api/paydirt/slates/:id/actuals: ${e.message}`);
+      return res.status(e.status || 502).json({ ok: false, error: e.message });
+    }
+    const out = await loadSlate(req.params.id);
+    if (out.error) return res.status(out.status).json({ ok: false, error: out.error });
+    res.json({ ok: true, data: out.data });
+  } catch (err) {
+    console.error(`POST /api/paydirt/slates/:id/actuals: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not score that slate.' });
+  }
+});
+
+router.delete('/slates/:id/actuals', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saved slates need a database.' });
+    await pool.query('UPDATE dfs_slates SET actuals = NULL, actuals_source = NULL, actuals_at = NULL WHERE id = $1', [req.params.id]);
+    const out = await loadSlate(req.params.id);
+    if (out.error) return res.status(out.status).json({ ok: false, error: out.error });
+    res.json({ ok: true, data: out.data });
+  } catch (err) {
+    console.error(`DELETE /api/paydirt/slates/:id/actuals: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not clear that slate\'s results.' });
+  }
+});
+
+// Across every scored slate: how the projection sources did, and the FanDuel
+// average blend weight that would have been closest — the feedback loop for
+// the fppg_weight dial.
+router.get('/accuracy', async (req, res) => {
+  try {
+    if (!hasDb()) return res.json({ ok: true, data: { slates: [], best: null } });
+    const { rows } = await pool.query('SELECT id, name, projections, salaries, actuals FROM dfs_slates WHERE actuals IS NOT NULL ORDER BY created_at DESC LIMIT 60');
+    const triples = [];
+    const slates = [];
+    for (const s of rows) {
+      let d;
+      try { d = compute(s.projections, s.salaries, null, { fppgWeight: 0, actuals: s.actuals }); } catch (e) { continue; }
+      d.rows.forEach((r) => { if (r.actual !== null && r.actual !== undefined) triples.push([r.fp_fpts, r.fppg, r.actual]); });
+      slates.push({ id: s.id, name: s.name, scored: d.results.scored, fp_mae: d.results.overall.fp.mae, fppg_mae: d.results.overall.fppg.mae });
+    }
+    res.json({ ok: true, data: { slates, best: results.bestWeight(triples) } });
+  } catch (err) {
+    console.error(`GET /api/paydirt/accuracy: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not compute projection accuracy.' });
+  }
+});
+
+// ---------- options ----------
+router.get('/options', async (req, res) => {
+  try { res.json({ ok: true, data: await getOptions() }); } catch (err) {
+    console.error(`GET /api/paydirt/options: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not load Pay Dirt settings.' });
+  }
+});
+router.put('/options', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saving settings needs a database.' });
+    const clean = cleanOptions(Object.assign(await getOptions(), req.body || {}));
+    await settings.set('paydirt.options', clean);
+    res.json({ ok: true, data: clean });
+  } catch (err) {
+    console.error(`PUT /api/paydirt/options: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not save Pay Dirt settings.' });
+  }
+});
+
+// ---------- saved lineups ----------
+const LINEUP_FIELDS = ['slot', 'name', 'position', 'team', 'opp', 'salary', 'fpts', 'fd_id'];
+router.get('/slates/:id/lineups', async (req, res) => {
+  try {
+    if (!hasDb()) return res.json({ ok: true, data: [] });
+    const { rows } = await pool.query('SELECT id, name, players, created_at FROM dfs_lineups WHERE slate_id = $1 ORDER BY created_at DESC', [req.params.id]);
+    res.json({ ok: true, data: rows });
+  } catch (err) {
+    console.error(`GET /api/paydirt/slates/:id/lineups: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not load saved lineups.' });
+  }
+});
+// Body: { name, players: [{ slot, name, position, team, salary, fpts, fd_id }] }
+router.post('/slates/:id/lineups', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saving lineups needs a database.' });
+    const body = req.body || {};
+    const list = Array.isArray(body.players) ? body.players : [];
+    if (!list.length) return res.status(400).json({ ok: false, error: 'That lineup has no players in it.' });
+    const playersOut = list.slice(0, 12).map((p) => {
+      const o = {};
+      LINEUP_FIELDS.forEach((k) => { if (p && p[k] !== undefined && p[k] !== null) o[k] = typeof p[k] === 'number' ? p[k] : String(p[k]).slice(0, 80); });
+      return o;
+    });
+    const { rows: sl } = await pool.query('SELECT id FROM dfs_slates WHERE id = $1', [req.params.id]);
+    if (!sl.length) return res.status(404).json({ ok: false, error: 'That saved slate no longer exists.' });
+    const name = String(body.name || '').trim().slice(0, 120) || `Lineup ${new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+    const { rows } = await pool.query('INSERT INTO dfs_lineups (slate_id, name, players) VALUES ($1, $2, $3) RETURNING id, name, players, created_at',
+      [req.params.id, name, JSON.stringify(playersOut)]);
+    res.json({ ok: true, data: rows[0] });
+  } catch (err) {
+    console.error(`POST /api/paydirt/slates/:id/lineups: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not save that lineup.' });
+  }
+});
+router.delete('/lineups/:id', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saved lineups need a database.' });
+    await pool.query('DELETE FROM dfs_lineups WHERE id = $1', [req.params.id]);
+    res.json({ ok: true, data: { id: Number(req.params.id) } });
+  } catch (err) {
+    console.error(`DELETE /api/paydirt/lineups/:id: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not delete that lineup.' });
   }
 });
 

@@ -83,6 +83,29 @@
     #arb-table th:nth-child(1) { background: var(--field); z-index: 2; }
     #arb-table td:nth-child(1) { white-space: normal; min-width: 130px; }
     #arb-misses li { padding: 2px 0; }
+    /* Lineup builder */
+    #pd-table td .add { min-width: 30px; height: 30px; padding: 0; margin-right: 6px; font-weight: 800; line-height: 1; vertical-align: middle; }
+    #pd-table td .add.in { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+    #pd-table td.over.pos { color: var(--green); font-weight: 700; }
+    #pd-table td.over.neg { color: var(--text-dim); }
+    #pd-table td.act.beat { color: var(--green); font-weight: 700; }
+    #pd-table td.act.miss { color: var(--error-text); }
+    .lineup { width: 100%; border-collapse: collapse; }
+    .lineup td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .lineup td.r { text-align: right; white-space: nowrap; }
+    .lineup td.who { width: 100%; }
+    .lineup tr.empty td.who { color: var(--text-dim); font-style: italic; }
+    .lineup td .x { min-width: 32px; height: 32px; padding: 0; }
+    .lineup-totals { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
+    .lineup-totals .big { font-size: 1.15rem; font-weight: 800; }
+    .lineup-totals .over-cap { color: var(--error-text); }
+    #pd-lineup-warn { color: var(--error-text); }
+    .stack-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .stack-row .who { flex: 1 1 220px; }
+    .acc td, .acc th { padding: 3px 10px 3px 0; text-align: right; }
+    .acc td:first-child, .acc th:first-child { text-align: left; }
+    .saved-lineup { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .saved-lineup .who { flex: 1 1 200px; }
   </style>
 </head>
 <body>
@@ -152,6 +175,43 @@
       </details>
     </div>
 
+    <div id="pd-lineup-card" class="card" hidden>
+      <h2>My lineup <span class="muted small">— tap <strong>+</strong> on any player in the table below</span></h2>
+      <div class="lineup-totals">
+        <span>Salary <span id="pd-lu-sal" class="big"></span></span>
+        <span>Left <span id="pd-lu-left" class="big"></span></span>
+        <span>Proj <span id="pd-lu-pts" class="big"></span></span>
+        <span id="pd-lu-act-wrap" hidden>Actual <span id="pd-lu-act" class="big"></span></span>
+      </div>
+      <div id="pd-lineup-warn" class="small section-gap"></div>
+      <table class="lineup section-gap"><tbody id="pd-lineup"></tbody></table>
+      <div class="row section-gap">
+        <button id="pd-lu-fill" type="button">Fill the rest</button>
+        <button id="pd-lu-clear" type="button" class="link">Clear</button>
+      </div>
+      <details id="pd-lu-saved-wrap" class="section-gap">
+        <summary><strong>Saved lineups</strong> <span id="pd-lu-saved-count" class="muted small"></span></summary>
+        <div class="row section-gap">
+          <input id="pd-lu-name" class="inline grow" placeholder="Name this lineup (optional)">
+          <button id="pd-lu-save" type="button">Save lineup</button>
+        </div>
+        <div id="pd-lu-saved" class="section-gap"></div>
+        <div class="row section-gap">
+          <button id="pd-lu-export" type="button" class="secondary">Download saved lineups for FanDuel</button>
+        </div>
+        <p class="muted small">The download is FanDuel's lineup-upload layout: a header row of slots (QB, RB, RB, WR, WR, WR, TE, FLEX, DEF) and one row of FanDuel player Ids per lineup, taken from the players list you uploaded. Only complete lineups go in. If FanDuel rejects the file, its own upload template is the one to trust — tell me what its header says.</p>
+      </details>
+    </div>
+
+    <div id="pd-stacks-card" class="card" hidden>
+      <details id="pd-stacks">
+        <summary><strong>Best stacks</strong> <span class="muted small">— a QB with his own receivers, ranked by points above price</span></summary>
+        <p class="muted small section-gap">A quarterback and his pass-catchers score on the same plays, so playing them together raises your ceiling. Ranked by the group's combined <strong>Pts vs $</strong> (how far they project above what their salaries say), with total projection breaking ties. Ruled-out players are left out.</p>
+        <div class="row section-gap"><span class="chip-row" id="pd-stack-size"></span></div>
+        <div id="pd-stack-list" class="section-gap"></div>
+      </details>
+    </div>
+
     <div id="pd-fill-card" class="card" hidden>
       <details id="pd-fill">
         <summary><strong>Fill the rest</strong> <span class="muted small">— I have $X left: the best combos for the money</span></summary>
@@ -160,7 +220,15 @@
           <label><span class="field-label">$ left</span>
             <input id="pd-fill-budget" type="number" step="100" min="100" max="60000" inputmode="numeric" placeholder="12,400"></label>
           <label class="small check"><input id="pd-fill-skip-out" type="checkbox" checked> Skip players ruled out</label>
+          <label class="small check"><input id="pd-fill-no-clash" type="checkbox" checked> No defense against my own players</label>
+          <label><span class="field-label">Stack</span>
+            <select id="pd-fill-stack" class="inline">
+              <option value="0">No stack needed</option>
+              <option value="1">QB + 1 of his receivers</option>
+              <option value="2">QB + 2 (double stack)</option>
+            </select></label>
         </div>
+        <div id="pd-fill-from" class="muted small section-gap"></div>
         <div class="section-gap"><span class="field-label">Slots still open</span></div>
         <div class="slot-steps" id="pd-fill-slots"></div>
         <div class="section-gap"><span class="field-label">Already in my lineup</span> <span class="muted small">— so they aren't offered again</span></div>
@@ -207,6 +275,27 @@
       </div>
       <div id="pd-misses" class="section-gap"></div>
     </div>
+    <div id="pd-res-card" class="card" hidden>
+      <h2>Results <span class="muted small">— how the projections and value picks actually did</span></h2>
+      <div id="pd-res-status" class="small"></div>
+      <div class="row section-gap">
+        <label id="pd-res-week-wrap" hidden><span class="field-label">NFL week</span><input id="pd-res-week" type="number" min="1" max="22" class="inline" style="width:80px"></label>
+        <button id="pd-res-go" type="button" class="secondary">Score now</button>
+        <button id="pd-res-clear" type="button" class="link" hidden>Clear results</button>
+      </div>
+      <div id="pd-res-body" class="section-gap"></div>
+      <details id="pd-opts" class="section-gap">
+        <summary><strong>Projection settings</strong> <span id="pd-opts-sum" class="muted small"></span></summary>
+        <p class="muted small section-gap"><strong>Blend</strong>: the projection used everywhere on this page (the table, Fill the rest, stacks) can mix in FanDuel's own season average (its FPPG column) as a second opinion. 0% = Fantasy Points alone. Once a few slates are scored, the box below says which blend would have been closest.</p>
+        <div class="row">
+          <label><span class="field-label">FanDuel average blend %</span><input id="pd-opt-w" type="number" min="0" max="100" step="5" class="inline" style="width:90px"></label>
+          <label><span class="field-label">DK badge at edge ≥ %</span><input id="pd-opt-b" type="number" min="0" max="50" step="1" class="inline" style="width:90px"></label>
+          <button id="pd-opt-save" type="button">Save</button>
+        </div>
+        <div id="pd-acc" class="small section-gap"></div>
+      </details>
+    </div>
+
     <div id="arb-card" class="card" hidden>
       <h2>FanDuel vs DraftKings <span class="muted small">— where the two sites price a player differently</span></h2>
       <p class="muted small">Each site's salaries are compared against <em>the slate's own exchange rate</em>: for every position, a line fitted through all the players priced on both sites says what a FanDuel price "should" cost on DraftKings. <strong>Edge</strong> is how far a player's real DraftKings price sits from that. <strong>Cheaper on DK</strong> = play him on DraftKings; <strong>cheaper on FD</strong> = play him on FanDuel. Raw dollars aren't compared because the caps differ ($60K vs $50K), and fitting per position keeps DraftKings' full-PPR scoring from looking like a mispricing.</p>
@@ -271,8 +360,12 @@
       { key: 'salary', label: 'Salary', num: true },
       { key: 'fpts', label: 'Proj', num: true },
       { key: 'value', label: 'Pts/$1K', num: true },
+      { key: 'over', label: 'Pts vs $', num: true, title: 'Points above price: how far his projection sits above (+) or below (−) what players at his position and salary project for on this slate' },
       { key: 'pos_value_rank', label: 'Pos val #', num: true, asc: true },
     ];
+    // Shown once the slate is scored.
+    var ACTUAL_COLUMN = { key: 'actual', label: 'Actual', num: true, title: 'FanDuel points actually scored (Sleeper stats)' };
+    function columns() { return state.data && state.data.results ? COLUMNS.concat([ACTUAL_COLUMN]) : COLUMNS; }
     var state = {
       fpText: '', fdText: '', rows: [], data: null,
       sort: 'value', dir: -1, pos: 'ALL',
@@ -318,10 +411,14 @@
       $('pd-forget').hidden = !sel.value;
     }
 
+    function hideSlateCards() {
+      ['pd-result', 'pd-fill-card', 'arb-card', 'pd-lineup-card', 'pd-stacks-card', 'pd-res-card'].forEach(function (id) { $(id).hidden = true; });
+    }
+
     async function openSaved() {
       var id = $('pd-saved').value;
       $('pd-forget').hidden = !id;
-      if (!id) { $('pd-result').hidden = true; $('pd-fill-card').hidden = true; $('arb-card').hidden = true; $('pd-saved-note').textContent = ''; return; }
+      if (!id) { hideSlateCards(); $('pd-saved-note').textContent = ''; return; }
       var data = await apiFetch('/api/paydirt/slates/' + id);
       show(data);
     }
@@ -342,9 +439,7 @@
       if (!id || !confirm('Delete this saved slate?')) return;
       await apiPost('/api/paydirt/slates/' + id, {}, 'DELETE');
       toast('Deleted');
-      $('pd-result').hidden = true;
-      $('pd-fill-card').hidden = true;
-      $('arb-card').hidden = true;
+      hideSlateCards();
       await loadSaved();
     });
 
@@ -409,8 +504,16 @@
       state.newer = nb || null;
       $('pd-newer-text').textContent = nb ? 'Newer Fantasy Points projections were saved (' + FpFiles.when(nb) + '). This slate still uses the older ones.' : '';
       $('pd-newer').classList.toggle('visible', !!nb);
+      var w = data.fppg_weight || 0;
       $('pd-summary').textContent = data.rows.length + ' players with both a projection and a salary' +
-        (data.week ? ' · Fantasy Points week ' + data.week : '') + '.';
+        (data.week ? ' · Fantasy Points week ' + data.week : '') + '. ' +
+        (w > 0 ? 'Proj = ' + Math.round((1 - w) * 100) + '% Fantasy Points + ' + Math.round(w * 100) + '% FanDuel\'s season average (change under Results → Projection settings).'
+               : 'Proj = Fantasy Points alone.') +
+        ' Pts vs $ = points above what his salary projects for at his position on this slate.';
+      // FD-vs-DK edge per FanDuel row, for the badge in the main table.
+      state.arbByFd = {};
+      if (data.arb) data.arb.rows.forEach(function (a) { if (a.fd_idx != null) state.arbByFd[a.fd_idx] = a; });
+      state.options = data.options || { fppg_weight: w, dk_badge_pct: 5 };
       $('pd-result').hidden = false;
       render();
       renderMisses();
@@ -420,14 +523,19 @@
       $('pd-fill-out').textContent = '';
       $('pd-fill-msg').textContent = '';
       $('pd-fill-more').hidden = true;
+      loadLineup();
+      renderStacks();
+      showResults(data);
       showArb(data);
+      loadSavedLineups().catch(function () {});
     }
 
     function renderHead() {
       var head = $('pd-head');
       head.textContent = '';
-      COLUMNS.forEach(function (c) {
+      columns().forEach(function (c) {
         var th = el('th', 'sort' + (c.num ? ' r' : '') + (state.sort === c.key ? ' on' + (state.dir > 0 ? ' asc' : '') : ''), c.label);
+        if (c.title) th.title = c.title;
         th.addEventListener('click', function () {
           if (state.sort === c.key) state.dir = -state.dir;
           else { state.sort = c.key; state.dir = c.asc ? 1 : -1; }
@@ -470,7 +578,7 @@
       renderHead();
       renderPos();
       var key = state.sort, dir = state.dir;
-      var col = COLUMNS.filter(function (c) { return c.key === key; })[0];
+      var col = columns().filter(function (c) { return c.key === key; })[0];
       var rows = filtered().sort(function (a, b) {
         var x = a[key], y = b[key];
         if (col && col.num) return ((x == null ? -Infinity : x) - (y == null ? -Infinity : y)) * dir || (b.value - a.value);
@@ -483,9 +591,18 @@
         var tr = document.createElement('tr');
         tr.appendChild(el('td', 'num r', r.rank));
         var name = el('td');
+        var inLineup = lineupHas(r);
+        var add = el('button', 'add link' + (inLineup ? ' in' : ''), inLineup ? '\u2713' : '+');
+        add.type = 'button';
+        add.title = inLineup ? 'In your lineup — tap to take him out' : 'Add to my lineup';
+        add.addEventListener('click', function () { toggleLineup(r); });
+        name.appendChild(add);
         name.appendChild(el('strong', null, r.name));
         if (r.injury) { name.appendChild(document.createTextNode(' ')); name.appendChild(el('span', 'pill ' + (r.injury === 'O' || r.injury === 'IR' ? 'bad' : 'warn'), r.injury)); }
+        var dkb = dkBadge(r);
+        if (dkb) { name.appendChild(document.createTextNode(' ')); name.appendChild(dkb); }
         if (r.fd_name) { name.appendChild(el('div', 'alt', 'FanDuel: ' + r.fd_name)); }
+        if (r.fppg != null && state.data.fppg_weight > 0) name.appendChild(el('div', 'alt', 'FP ' + r.fp_fpts.toFixed(1) + ' · FD avg ' + r.fppg.toFixed(1)));
         tr.appendChild(name);
         var pos = el('td'); pos.appendChild(posBadge(r.position)); tr.appendChild(pos);
         tr.appendChild(el('td', null, r.team || '—'));
@@ -493,7 +610,13 @@
         tr.appendChild(el('td', 'r', money(r.salary)));
         tr.appendChild(el('td', 'r', r.fpts.toFixed(1)));
         tr.appendChild(el('td', 'r val' + (r.value >= 3 ? ' hot' : r.value < 2 ? ' cold' : ''), r.value.toFixed(2)));
+        tr.appendChild(el('td', 'r over' + (r.over == null ? '' : r.over >= 1 ? ' pos' : r.over < 0 ? ' neg' : ''),
+          r.over == null ? '—' : (r.over > 0 ? '+' : r.over < 0 ? '\u2212' : '') + Math.abs(r.over).toFixed(1)));
         tr.appendChild(el('td', 'r muted', r.position + r.pos_value_rank));
+        if (state.data.results) {
+          tr.appendChild(el('td', 'r act' + (r.actual == null ? '' : r.actual >= r.fpts ? ' beat' : ' miss'),
+            r.dnp ? 'DNP' : r.actual == null ? '—' : r.actual.toFixed(1)));
+        }
         body.appendChild(tr);
       });
     }
@@ -587,6 +710,8 @@
       var out = PaydirtFill.fill(state.rows, {
         budget: budget, slots: fillState.slots, exclude: fillState.exclude,
         skipOut: $('pd-fill-skip-out').checked, limit: 10,
+        stack: { min: Number($('pd-fill-stack').value) || 0, locked: lineupSummaryNow().filled },
+        noDefenseClash: $('pd-fill-no-clash').checked,
       });
       fillState.result = out;
       fillState.shown = 0;
@@ -597,7 +722,8 @@
       if (out.error) { msg.textContent = out.error; return; }
       var open = PaydirtFill.describeSlots(out.slots);
       msg.textContent = out.combos.length
-        ? 'Filling ' + open + ' with ' + money(budget) + ' — best by projected points' + (out.truncated ? ' (search cut short on this big a slate; these are the best found, not proven best)' : '') + '.'
+        ? 'Filling ' + open + ' with ' + money(budget) + ' — best by projected points' +
+          (out.stack ? (out.stack === 2 ? ', with a QB double stack' : ', with a QB stack') : '') + (out.truncated ? ' (search cut short on this big a slate; these are the best found, not proven best)' : '') + '.'
         : 'Nothing fits ' + open + ' for ' + money(budget) + '.';
       showMoreCombos();
     }
@@ -633,6 +759,21 @@
         t.appendChild(tr);
       });
       card.appendChild(t);
+      var foot = el('div', 'row section-gap');
+      var use = el('button', 'secondary', 'Put in my lineup');
+      use.type = 'button';
+      use.addEventListener('click', function () {
+        c.players.forEach(function (p) {
+          var r = rowByName(p.name);
+          if (r && !lineupHas(r)) { var at = PaydirtFill.placeFor(lineup, r); if (at >= 0) lineup[at] = r; }
+        });
+        lineupChanged();
+        $('pd-lineup-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      foot.appendChild(use);
+      var clash = PaydirtFill.defenseConflicts(lineupSummaryNow().filled.concat(c.players));
+      if (clash.length) foot.appendChild(el('span', 'small pill warn', 'Your defense faces ' + clash.join(', ')));
+      card.appendChild(foot);
       return card;
     }
 
@@ -641,6 +782,360 @@
     $('pd-fill-more').addEventListener('click', showMoreCombos);
     renderSlots();
 
+
+    // ---------- my lineup (tap + in the table) ----------
+    // Slot placement, totals and the FanDuel export are PaydirtFill's
+    // (golden-tested); this is the strip around them. The lineup is kept per
+    // slate in this browser, by player name, so a refresh or a projections
+    // update keeps it and re-reads each player's current numbers.
+    var lineup = PaydirtFill.emptyLineup();
+    var savedLineups = [];
+    function lineupKey() { return 'paydirt.lineup.' + ($('pd-saved').value || 'unsaved'); }
+    function nk(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+    function rowByName(name) {
+      var k = nk(name);
+      if (!k) return null;
+      return state.rows.filter(function (r) { return nk(r.name) === k || nk(r.fd_name) === k; })[0] || null;
+    }
+    function lineupHas(r) { return lineup.some(function (x) { return x && x.name === r.name; }); }
+    function lineupSummaryNow() { return PaydirtFill.lineupSummary(lineup); }
+    function loadLineup() {
+      lineup = PaydirtFill.emptyLineup();
+      var saved = [];
+      try { saved = JSON.parse(localStorage.getItem(lineupKey()) || '[]'); } catch (e) { saved = []; }
+      var lost = [];
+      saved.forEach(function (name, i) {
+        if (!name || i >= lineup.length) return;
+        var r = rowByName(name);
+        if (r) lineup[i] = r; else lost.push(name);
+      });
+      if (lost.length) toast('No longer on this slate, taken out of your lineup: ' + lost.join(', '));
+      lineupChanged();
+    }
+    function lineupChanged(quiet) {
+      try { localStorage.setItem(lineupKey(), JSON.stringify(lineup.map(function (r) { return r ? r.name : null; }))); } catch (e) { /* private mode */ }
+      renderLineup();
+      syncFillFromLineup();
+      if (!quiet) render();
+    }
+    function toggleLineup(r) {
+      var at = lineup.findIndex(function (x) { return x && x.name === r.name; });
+      if (at >= 0) { lineup[at] = null; lineupChanged(); return; }
+      var slot = PaydirtFill.placeFor(lineup, r);
+      if (slot < 0) { toast('No open slot for a ' + r.position + ' — take someone out first'); return; }
+      lineup[slot] = r;
+      lineupChanged();
+    }
+    function renderLineup() {
+      $('pd-lineup-card').hidden = false;
+      var sum = lineupSummaryNow();
+      $('pd-lu-sal').textContent = money(sum.salary);
+      $('pd-lu-left').textContent = money(sum.left);
+      $('pd-lu-left').classList.toggle('over-cap', sum.left < 0);
+      $('pd-lu-pts').textContent = sum.fpts.toFixed(1);
+      var scored = state.data && state.data.results;
+      $('pd-lu-act-wrap').hidden = !scored;
+      if (scored) $('pd-lu-act').textContent = sum.filled.reduce(function (t, r) { return t + (r.actual || 0); }, 0).toFixed(1);
+      var warn = [];
+      if (sum.left < 0) warn.push('Over FanDuel\'s $60,000 cap by ' + money(-sum.left) + '.');
+      var clash = PaydirtFill.defenseConflicts(sum.filled);
+      if (clash.length) warn.push('Your defense faces ' + clash.join(', ') + '.');
+      var out = sum.filled.filter(function (r) { return r.injury === 'O' || r.injury === 'IR'; });
+      if (out.length) warn.push('Ruled out: ' + out.map(function (r) { return r.name; }).join(', ') + '.');
+      $('pd-lineup-warn').textContent = warn.join(' ');
+      var body = $('pd-lineup');
+      body.textContent = '';
+      PaydirtFill.LINEUP_SLOTS.forEach(function (slot, i) {
+        var r = lineup[i];
+        var tr = el('tr', r ? '' : 'empty');
+        var s = el('td'); s.appendChild(el('span', 'pos-badge' + (r ? ' pos-' + r.position : ''), PaydirtFill.SLOT_LABELS[slot])); tr.appendChild(s);
+        var who = el('td', 'who');
+        if (r) {
+          who.appendChild(el('strong', null, r.name));
+          who.appendChild(el('div', 'alt muted small', (slot === 'FLEX' ? r.position + ' · ' : '') + (r.team || '') + (r.opp ? ' v ' + r.opp : '')));
+        } else who.textContent = 'open';
+        tr.appendChild(who);
+        tr.appendChild(el('td', 'r', r ? money(r.salary) : ''));
+        tr.appendChild(el('td', 'r', r ? r.fpts.toFixed(1) + (scored && r.actual != null ? ' → ' + r.actual.toFixed(1) : '') : ''));
+        var xcell = el('td', 'r');
+        if (r) {
+          var x = el('button', 'x link', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Take ' + r.name + ' out');
+          x.addEventListener('click', function () { lineup[i] = null; lineupChanged(); });
+          xcell.appendChild(x);
+        }
+        tr.appendChild(xcell);
+        body.appendChild(tr);
+      });
+    }
+    // The Fill the rest form follows the lineup: $ left, open slots and the
+    // players already in. It stays editable by hand afterwards.
+    function syncFillFromLineup() {
+      var sum = lineupSummaryNow();
+      if (!sum.filled.length) { $('pd-fill-from').textContent = ''; return; }
+      $('pd-fill-budget').value = Math.max(0, sum.left);
+      fillState.slots = sum.open;
+      fillState.exclude = sum.filled.map(function (r) { return r.name; });
+      renderSlots();
+      renderExcl();
+      $('pd-fill-from').textContent = 'Set from your lineup: ' + sum.filled.length + ' of 9 picked, ' + money(Math.max(0, sum.left)) + ' left.';
+    }
+    $('pd-lu-fill').addEventListener('click', function () {
+      var sum = lineupSummaryNow();
+      if (sum.full) { toast('Your lineup is full'); return; }
+      $('pd-fill').open = true;
+      syncFillFromLineup();
+      if (!sum.filled.length) $('pd-fill-budget').value = 60000;
+      runFill();
+      $('pd-fill-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $('pd-lu-clear').addEventListener('click', function () {
+      if (!lineupSummaryNow().filled.length) return;
+      lineup = PaydirtFill.emptyLineup();
+      fillState.exclude = [];
+      fillState.slots = {};
+      renderSlots(); renderExcl();
+      lineupChanged();
+    });
+
+    // ---------- saved lineups + FanDuel upload file ----------
+    async function loadSavedLineups() {
+      var id = $('pd-saved').value;
+      savedLineups = id ? await apiFetch('/api/paydirt/slates/' + id + '/lineups') : [];
+      renderSavedLineups();
+    }
+    function renderSavedLineups() {
+      var wrap = $('pd-lu-saved');
+      wrap.textContent = '';
+      $('pd-lu-saved-count').textContent = savedLineups.length ? '(' + savedLineups.length + ')' : '';
+      if (!savedLineups.length) { wrap.appendChild(el('p', 'muted small', 'None saved for this slate yet.')); return; }
+      var scored = state.data && state.data.results;
+      savedLineups.forEach(function (l) {
+        var row = el('div', 'saved-lineup');
+        var sal = 0, pts = 0, act = 0;
+        var named = l.players.filter(function (p) { return p && p.name; });
+        named.forEach(function (p) {
+          sal += Number(p.salary) || 0;
+          var cur = rowByName(p.name);
+          pts += cur ? cur.fpts : (Number(p.fpts) || 0);
+          if (cur && cur.actual != null) act += cur.actual;
+        });
+        var who = el('div', 'who');
+        who.appendChild(el('strong', null, l.name));
+        who.appendChild(el('div', 'alt muted small', named.map(function (p) { return p.name; }).join(', ') + (named.length < 9 ? ' · ' + (9 - named.length) + ' open' : '')));
+        row.appendChild(who);
+        row.appendChild(el('span', 'small', money(sal) + ' · ' + pts.toFixed(1) + ' proj' + (scored ? ' · ' + act.toFixed(1) + ' actual' : '')));
+        var load = el('button', 'link', 'Load'); load.type = 'button';
+        load.addEventListener('click', function () {
+          lineup = PaydirtFill.emptyLineup();
+          var lost = [];
+          l.players.forEach(function (p, i) { if (!p || !p.name) return; var r = rowByName(p.name); if (r && i < lineup.length) lineup[i] = r; else lost.push(p.name); });
+          if (lost.length) toast('Not on this slate any more: ' + lost.join(', '));
+          lineupChanged();
+        });
+        var del = el('button', 'link danger', 'Delete'); del.type = 'button';
+        del.addEventListener('click', async function () {
+          if (!confirm('Delete "' + l.name + '"?')) return;
+          try { await apiPost('/api/paydirt/lineups/' + l.id, {}, 'DELETE'); await loadSavedLineups(); } catch (e) { /* banner */ }
+        });
+        row.appendChild(load); row.appendChild(del);
+        wrap.appendChild(row);
+      });
+    }
+    $('pd-lu-save').addEventListener('click', async function () {
+      var id = $('pd-saved').value;
+      var sum = lineupSummaryNow();
+      if (!id) { showError('Save the slate first — lineups are saved with it.'); return; }
+      if (!sum.filled.length) { toast('Your lineup is empty'); return; }
+      var players = lineup.map(function (r, i) {
+        return r ? { slot: PaydirtFill.LINEUP_SLOTS[i], name: r.name, position: r.position, team: r.team, opp: r.opp, salary: r.salary, fpts: r.fpts, fd_id: r.fd_id } : null;
+      });
+      // Keep slot order: an empty slot is stored as an empty player.
+      players = players.map(function (p, i) { return p || { slot: PaydirtFill.LINEUP_SLOTS[i], name: '' }; });
+      try {
+        await apiPost('/api/paydirt/slates/' + id + '/lineups', { name: $('pd-lu-name').value.trim(), players: players });
+        $('pd-lu-name').value = '';
+        toast(sum.full ? 'Lineup saved' : 'Saved — ' + (9 - sum.filled.length) + ' slot(s) still open');
+        await loadSavedLineups();
+      } catch (e) { /* banner */ }
+    });
+    $('pd-lu-export').addEventListener('click', function () {
+      if (!savedLineups.length) { toast('Save a lineup first'); return; }
+      var out = PaydirtFill.fanduelCsv(savedLineups.map(function (l) {
+        return { name: l.name, players: l.players.map(function (p) {
+          if (!p || !p.name) return null;
+          var cur = rowByName(p.name);
+          return { name: p.name, fd_id: p.fd_id || (cur && cur.fd_id) || null };
+        }) };
+      }));
+      if (out.skipped.length) showError('Left out of the download: ' + out.skipped.map(function (s) { return s.name + ' (' + s.why + ')'; }).join('; ') +
+        '. A missing FanDuel Id means the salaries were pasted rather than uploaded as FanDuel\'s players-list CSV.');
+      if (!out.count) return;
+      var slateName = String(($('pd-saved').selectedOptions[0] || {}).textContent || '').split(' · ')[0];
+      triggerDownload(new Blob([out.csv], { type: 'text/csv' }), ('FanDuel lineups ' + slateName).replace(/[^A-Za-z0-9 _.-]+/g, '-').replace(/\s+/g, ' ').trim() + '.csv');
+      toast(out.count + ' lineup' + (out.count === 1 ? '' : 's') + ' downloaded');
+    });
+
+    // ---------- best stacks ----------
+    var stackSize = 1;
+    function renderStacks() {
+      $('pd-stacks-card').hidden = false;
+      var chips = $('pd-stack-size');
+      chips.textContent = '';
+      [[1, 'QB + 1'], [2, 'QB + 2 (double stack)']].forEach(function (o) {
+        var b = el('button', 'chip-btn' + (stackSize === o[0] ? ' on' : ''), o[1]);
+        b.type = 'button';
+        b.addEventListener('click', function () { stackSize = o[0]; renderStacks(); });
+        chips.appendChild(b);
+      });
+      var list = $('pd-stack-list');
+      list.textContent = '';
+      var stacks = PaydirtFill.bestStacks(state.rows, { size: stackSize, limit: 12 });
+      if (!stacks.length) { list.appendChild(el('p', 'muted small', 'No quarterback on this slate has a projected receiver.')); return; }
+      stacks.forEach(function (st) {
+        var row = el('div', 'stack-row');
+        var who = el('div', 'who');
+        who.appendChild(el('strong', null, st.players.map(function (p) { return p.name; }).join(' + ')));
+        who.appendChild(el('div', 'alt muted small', st.players[0].team + (st.players[0].opp ? ' v ' + st.players[0].opp : '') + ' · ' +
+          st.players.slice(1).map(function (p) { return p.position; }).join(', ')));
+        row.appendChild(who);
+        row.appendChild(el('span', 'small', money(st.salary) + ' · ' + st.fpts.toFixed(1) + ' proj · ' + (st.over > 0 ? '+' : st.over < 0 ? '−' : '') + Math.abs(st.over).toFixed(1) + ' vs $'));
+        var add = el('button', 'link', 'Add to lineup'); add.type = 'button';
+        add.addEventListener('click', function () {
+          var missed = [];
+          st.players.forEach(function (p) {
+            if (lineupHas(p)) return;
+            var at = PaydirtFill.placeFor(lineup, p);
+            if (at >= 0) lineup[at] = p; else missed.push(p.name);
+          });
+          if (missed.length) toast('No open slot for ' + missed.join(', '));
+          lineupChanged();
+        });
+        row.appendChild(add);
+        list.appendChild(row);
+      });
+    }
+
+    // ---------- results ----------
+    function pct(w) { return Math.round((w || 0) * 100) + '%'; }
+    function showResults(data) {
+      $('pd-res-card').hidden = false;
+      var s = data.slate || {};
+      var res = data.results;
+      var opts = state.options;
+      $('pd-opt-w').value = Math.round(opts.fppg_weight * 100);
+      $('pd-opt-b').value = opts.dk_badge_pct;
+      $('pd-opts-sum').textContent = '— blend ' + pct(opts.fppg_weight) + ' FanDuel average · DK badge at ' + opts.dk_badge_pct + '%';
+      $('pd-res-week-wrap').hidden = !!data.week || !!s.nfl_week;
+      $('pd-res-go').textContent = res ? 'Re-score (stat corrections)' : 'Score now';
+      $('pd-res-clear').hidden = !res;
+      $('pd-res-status').textContent = res
+        ? (s.actuals_source || 'Scored') + (s.actuals_at ? ' · ' + timeAgo(s.actuals_at) : '')
+        : 'Not scored yet. Once Sleeper marks week ' + (data.week || s.nfl_week || '?') + ' over, this slate scores itself (checked every 6 hours), or tap Score now.';
+      var body = $('pd-res-body');
+      body.textContent = '';
+      if (res) body.appendChild(resultsReport(res, data.fppg_weight));
+      loadAccuracy().catch(function () {});
+    }
+    function resultsReport(res, w) {
+      var wrap = el('div');
+      function f(x) { return x == null ? '—' : x.toFixed(1); }
+      function b(x) { if (x == null) return '—'; var r = Math.round(x * 10) / 10; return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(1); }
+      wrap.appendChild(el('p', null, res.scored + ' players scored' + (res.dnp.length ? ', ' + res.dnp.length + ' didn\'t play (left out of the numbers below)' : '') + '.'));
+      var t = el('table', 'acc small');
+      var hr = el('tr');
+      ['', 'Avg miss', 'Bias', 'Players'].forEach(function (h) { hr.appendChild(el('th', null, h)); });
+      t.appendChild(hr);
+      function line(label, a) {
+        if (!a || !a.n) return;
+        var tr = el('tr');
+        tr.appendChild(el('td', null, label));
+        tr.appendChild(el('td', null, f(a.mae) + ' pts'));
+        tr.appendChild(el('td', null, b(a.bias)));
+        tr.appendChild(el('td', null, String(a.n)));
+        t.appendChild(tr);
+      }
+      if (w > 0) line('Projection used (blend)', res.overall.used);
+      line('Fantasy Points', res.overall.fp);
+      line('FanDuel season average', res.overall.fppg);
+      Object.keys(res.by_position).forEach(function (pos) { line('  ' + pos + ' — ' + (w > 0 ? 'blend' : 'Fantasy Points'), res.by_position[pos].used); });
+      wrap.appendChild(t);
+      wrap.appendChild(el('p', 'muted small', 'Avg miss = average distance between projection and actual. Bias + = projected too high, − = too low.'));
+      var pk = res.picks;
+      if (pk.slate_actual_per_k != null) {
+        var ul = el('ul', 'small');
+        ul.appendChild(el('li', null, 'Whole slate: ' + pk.slate_actual_per_k.toFixed(2) + ' actual pts per $1K.'));
+        if (pk.by_value) ul.appendChild(el('li', null, 'Top 10 by Pts/$1K: ' + pk.by_value.actual_per_k.toFixed(2) + ' actual per $1K.'));
+        if (pk.by_over) ul.appendChild(el('li', null, 'Top 10 by Pts vs $: ' + pk.by_over.actual_per_k.toFixed(2) + ' actual per $1K.'));
+        wrap.appendChild(el('p', 'section-gap', 'Did the value columns find value?'));
+        wrap.appendChild(ul);
+      }
+      if (res.dnp.length) {
+        var det = el('details');
+        det.appendChild(el('summary', 'muted small', 'Didn\'t play (' + res.dnp.length + ')'));
+        det.appendChild(el('p', 'muted small', 'No stat line from Sleeper: inactive or scratched. If one of these DID play, Sleeper spells his name differently — teach it in Player DB.'));
+        var dl = el('ul', 'small');
+        res.dnp.forEach(function (r) { dl.appendChild(el('li', null, r.name + ' · ' + (r.position || '?') + ' ' + (r.team || '') + ' · ' + money(r.salary))); });
+        det.appendChild(dl);
+        wrap.appendChild(det);
+      }
+      return wrap;
+    }
+    async function loadAccuracy() {
+      var acc = await apiFetch('/api/paydirt/accuracy');
+      var box = $('pd-acc');
+      box.textContent = '';
+      var best = acc.best;
+      if (!best) { box.textContent = 'No scored slates yet — once a few weeks are scored, this says which blend would have been closest.'; return; }
+      box.appendChild(el('p', null, 'Across ' + best.n + ' scored players on ' + acc.slates.length + ' slate' + (acc.slates.length === 1 ? '' : 's') +
+        ', the closest blend would have been ' + pct(best.weight) + ' FanDuel average (avg miss ' + best.mae.toFixed(2) + ' pts vs ' + best.fp_mae.toFixed(2) + ' for Fantasy Points alone).' +
+        (acc.slates.length < 3 ? ' That\'s thin evidence — wait for a few more weeks before trusting it.' : '')));
+      if (Math.abs(best.weight - state.options.fppg_weight) > 0.001) {
+        var use = el('button', 'secondary', 'Use ' + pct(best.weight));
+        use.type = 'button';
+        use.addEventListener('click', function () { saveOptions({ fppg_weight: best.weight }); });
+        box.appendChild(use);
+      }
+    }
+    async function saveOptions(patch) {
+      try {
+        await apiPost('/api/paydirt/options', patch, 'PUT');
+        toast('Saved');
+        await openSaved();
+      } catch (e) { /* banner */ }
+    }
+    $('pd-opt-save').addEventListener('click', function () {
+      saveOptions({ fppg_weight: (Number($('pd-opt-w').value) || 0) / 100, dk_badge_pct: Number($('pd-opt-b').value) || 0 });
+    });
+    $('pd-res-go').addEventListener('click', async function () {
+      var id = $('pd-saved').value;
+      if (!id) return;
+      var btn = this;
+      btn.disabled = true;
+      var old = btn.textContent;
+      btn.textContent = 'Fetching Sleeper stats…';
+      try {
+        show(await apiPost('/api/paydirt/slates/' + id + '/actuals', { week: Number($('pd-res-week').value) || undefined }));
+        toast('Scored');
+      } catch (e) { /* banner */ } finally { btn.disabled = false; if (btn.textContent === 'Fetching Sleeper stats…') btn.textContent = old; }
+    });
+    $('pd-res-clear').addEventListener('click', async function () {
+      var id = $('pd-saved').value;
+      if (!id || !confirm('Clear this slate\'s results? (It will score itself again after the next check.)')) return;
+      try { show(await apiPost('/api/paydirt/slates/' + id + '/actuals', {}, 'DELETE')); } catch (e) { /* banner */ }
+    });
+
+    // FD vs DK badge in the main table: only when the gap clears the dial.
+    function dkBadge(r) {
+      var a = state.arbByFd && state.arbByFd[r.fd_idx];
+      var min = state.options ? state.options.dk_badge_pct : 5;
+      if (!a || a.edge_pct == null || !a.cheaper_on || Math.abs(a.edge_pct) < min) return null;
+      var cheapFd = a.cheaper_on === 'FD';
+      var b = el('span', 'pill' + (cheapFd ? ' ok' : ''), cheapFd ? 'cheap on FD' : 'cheaper on DK');
+      b.title = cheapFd
+        ? 'FanDuel prices him ' + Math.abs(a.edge_pct) + '% below what DraftKings\' price says he should cost here — a FanDuel bargain.'
+        : 'DraftKings prices him ' + Math.abs(a.edge_pct) + '% below the slate\'s exchange rate — better value there than on FanDuel.';
+      return b;
+    }
 
     // ---------- FanDuel vs DraftKings ----------
     // The comparison itself is server-side (lib/arb.js, golden-tested); the

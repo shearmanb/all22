@@ -166,3 +166,120 @@ test('a whole lineup on a full-size slate finishes exactly and fast', () => {
   assert.equal(out.combos[0].players.length, 9);
   assert.ok(ms < 5000, `took ${ms}ms`);
 });
+
+// ---------- stacks ----------
+const { bestStacks, defenseConflicts } = require('./paydirt-fill');
+const STACK_SLATE = [
+  row('Pat QB', 'QB', 8000, 22, { team: 'KC', opp: 'LV' }),
+  row('Joe QB', 'QB', 7000, 20, { team: 'CIN', opp: 'PIT' }),
+  row('KC WR1', 'WR', 7000, 15, { team: 'KC', opp: 'LV', over: 1 }),
+  row('KC TE', 'TE', 6000, 13, { team: 'KC', opp: 'LV', over: 2 }),
+  row('KC WR2', 'WR', 5000, 8, { team: 'KC', opp: 'LV', over: -1 }),
+  row('CIN WR1', 'WR', 8000, 19, { team: 'CIN', opp: 'PIT', over: 3 }),
+  row('CIN WR2', 'WR', 6500, 14, { team: 'CIN', opp: 'PIT', over: 1.5 }),
+  row('Other WR', 'WR', 7000, 18, { team: 'NYJ', opp: 'BUF', over: 4 }),
+  row('Other WR2', 'WR', 6800, 17, { team: 'NYJ', opp: 'BUF', over: 3 }),
+];
+
+test('fill without a stack takes the best points; with one, the QB brings a receiver', () => {
+  const plain = fill(STACK_SLATE, { budget: 22000, slots: { QB: 1, WR: 1, FLEX: 1 }, limit: 1 });
+  assert.deepEqual(names(plain.combos[0]), ['Other WR', 'Other WR2', 'Pat QB'].sort());
+  const one = fill(STACK_SLATE, { budget: 22000, slots: { QB: 1, WR: 1, FLEX: 1 }, limit: 3, stack: { min: 1 } });
+  assert.equal(one.stack, 1);
+  one.combos.forEach((c) => {
+    const qb = c.players.find((p) => p.position === 'QB');
+    assert.ok(c.players.some((p) => p.team === qb.team && (p.position === 'WR' || p.position === 'TE')), names(c).join(','));
+  });
+  // Best stacked lineup: Joe + CIN WR1 + Other WR (57 for $22,000).
+  assert.deepEqual(names(one.combos[0]), ['CIN WR1', 'Joe QB', 'Other WR'].sort());
+  const two = fill(STACK_SLATE, { budget: 22000, slots: { QB: 1, WR: 1, FLEX: 1 }, limit: 3, stack: { min: 2 } });
+  two.combos.forEach((c) => {
+    const qb = c.players.find((p) => p.position === 'QB');
+    assert.equal(c.players.filter((p) => p.team === qb.team && p.position !== 'QB').length, 2);
+  });
+});
+
+test('a stack counts the players already in the lineup', () => {
+  const locked = [STACK_SLATE[0], STACK_SLATE[3]];   // Pat QB + KC TE already in
+  const out = fill(STACK_SLATE, { budget: 15000, slots: { WR: 1, FLEX: 1 }, exclude: locked.map((r) => r.name), stack: { min: 1, locked } });
+  assert.equal(out.error, null);
+  assert.deepEqual(names(out.combos[0]), ['CIN WR1', 'Other WR']);      // already stacked: free choice
+  const dbl = fill(STACK_SLATE, { budget: 15000, slots: { WR: 1, FLEX: 1 }, exclude: locked.map((r) => r.name), stack: { min: 2, locked } });
+  dbl.combos.forEach((c) => assert.ok(c.players.some((p) => p.team === 'KC')));
+  // No QB anywhere: say so rather than ignore the stack.
+  const noQb = fill(STACK_SLATE, { budget: 15000, slots: { WR: 1, FLEX: 1 }, stack: { min: 1 } });
+  assert.match(noQb.error, /quarterback/);
+});
+
+test('bestStacks ranks QB stacks by points above price, singles and doubles', () => {
+  const singles = bestStacks(STACK_SLATE, { size: 1, limit: 3 });
+  assert.deepEqual(singles[0].players.map((p) => p.name), ['Joe QB', 'CIN WR1']);
+  assert.equal(singles[0].over, 3);
+  assert.equal(singles[0].salary, 15000);
+  const doubles = bestStacks(STACK_SLATE, { size: 2 });
+  assert.deepEqual(doubles[0].players.map((p) => p.name), ['Joe QB', 'CIN WR1', 'CIN WR2']);
+  assert.equal(doubles.length, 4);       // CIN: 1 pair; KC: 3 pairs
+  // Ruled-out receivers never anchor a stack.
+  const hurt = STACK_SLATE.map((r) => (r.name === 'CIN WR1' ? Object.assign({}, r, { injury: 'O' }) : r));
+  assert.ok(!bestStacks(hurt, { size: 1 }).some((s) => s.players.some((p) => p.name === 'CIN WR1')));
+});
+
+test('defenseConflicts names players facing the lineup\'s own defense', () => {
+  const lineup = [row('Pat QB', 'QB', 8000, 22, { team: 'KC', opp: 'LV' }), row('Raiders D', 'DST', 3500, 6, { team: 'LV', opp: 'KC' })];
+  assert.deepEqual(defenseConflicts(lineup), ['Pat QB']);
+  assert.deepEqual(defenseConflicts(lineup.slice(0, 1)), []);
+});
+
+// ---------- the lineup being built ----------
+const { emptyLineup, placeFor, lineupSummary, fanduelCsv, LINEUP_SLOTS } = require('./paydirt-fill');
+
+test('placeFor fills a player\'s own slots before Flex, and never twice', () => {
+  const l = emptyLineup();
+  const rb = (n) => row(n, 'RB', 6000, 12);
+  l[placeFor(l, rb('A'))] = rb('A');
+  l[placeFor(l, rb('B'))] = rb('B');
+  assert.equal(placeFor(l, rb('C')), LINEUP_SLOTS.indexOf('FLEX'));   // both RB slots taken
+  l[placeFor(l, rb('C'))] = rb('C');
+  assert.equal(placeFor(l, rb('D')), -1);                              // nowhere left for an RB
+  assert.equal(placeFor(l, rb('A')), -1);                              // already in
+  assert.equal(placeFor(l, row('Q', 'QB', 8000, 20)), 0);
+  assert.equal(placeFor(l, row('Bills', 'DST', 4000, 8)), 8);
+});
+
+test('lineupSummary totals the money and reports open slots in fill()\'s shape', () => {
+  const l = emptyLineup();
+  l[0] = row('Q', 'QB', 8000, 20);
+  l[7] = row('F', 'WR', 6000, 12.5);
+  const s = lineupSummary(l);
+  assert.equal(s.salary, 14000);
+  assert.equal(s.left, 46000);
+  assert.equal(s.fpts, 32.5);
+  assert.deepEqual(s.open, { RB: 2, WR: 3, TE: 1, DST: 1 });
+  assert.equal(s.full, false);
+});
+
+test('fanduelCsv writes slot headers and FanDuel Ids, and lists what it could not', () => {
+  const full = LINEUP_SLOTS.map((slot, i) => ({ name: 'P' + i, fd_id: '100-' + i }));
+  const partial = full.slice(); partial[3] = null;
+  const noId = full.slice(); noId[8] = { name: 'Bills' };
+  const out = fanduelCsv([{ name: 'A', players: full }, { name: 'B', players: partial }, { name: 'C', players: noId }]);
+  assert.equal(out.csv, 'QB,RB,RB,WR,WR,WR,TE,FLEX,DEF\r\n100-0,100-1,100-2,100-3,100-4,100-5,100-6,100-7,100-8\r\n');
+  assert.equal(out.count, 1);
+  assert.deepEqual(out.skipped, [{ name: 'B', why: 'an empty WR slot' }, { name: 'C', why: 'no FanDuel Id for Bills' }]);
+});
+
+test('noDefenseClash keeps a defense away from the players it faces', () => {
+  const slate = [
+    row('Pat QB', 'QB', 8000, 22, { team: 'KC', opp: 'LV' }),
+    row('Raiders D', 'DST', 3000, 12, { team: 'LV', opp: 'KC' }),
+    row('Bills D', 'DST', 3500, 8, { team: 'BUF', opp: 'MIA' }),
+  ];
+  const plain = fill(slate, { budget: 12000, slots: { QB: 1, DST: 1 } });
+  assert.deepEqual(names(plain.combos[0]), ['Pat QB', 'Raiders D']);
+  const safe = fill(slate, { budget: 12000, slots: { QB: 1, DST: 1 }, noDefenseClash: true });
+  assert.deepEqual(names(safe.combos[0]), ['Bills D', 'Pat QB']);
+  // A locked defense rules out the players it faces, too.
+  const locked = fill(slate.concat([row('Joe QB', 'QB', 7000, 18, { team: 'CIN', opp: 'PIT' })]),
+    { budget: 9000, slots: { QB: 1 }, exclude: ['Raiders D'], noDefenseClash: true, stack: { locked: [slate[1]] } });
+  assert.deepEqual(names(locked.combos[0]), ['Joe QB']);
+});

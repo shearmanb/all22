@@ -15,6 +15,17 @@ Open items; the big phases live in `docs/SESSION_PLAN.md`.
       (docs/INTEGRATIONS.md) before draft season.
 - [ ] Tiers-vs-ordinals (PRD §17.7) still unbuilt — rankers who publish tiers.
 
+## Pay Dirt results + lineups (2026-12-04)
+- [ ] **Confirm Sleeper's weekly stats reach Railway**: open a finished week's
+      slate → Results → Score now. The dev sandbox could not reach Sleeper,
+      so the stats response shape is coded from Sleeper's known forms, not
+      a live read; a wrong shape fails loudly with the URL in the message.
+      Spot-check two or three players' FanDuel points against FanDuel.
+- [ ] **Check the FanDuel lineup-upload CSV** against FanDuel's own upload
+      template (header row + Id format) before relying on it.
+- [ ] Revisit the FanDuel-average blend (provisional 20%) once 3+ slates are
+      scored — Results → Projection settings shows the suggested weight.
+
 ## Deployment
 - [ ] Add `ANTHROPIC_API_KEY` to Railway → Variables (Claude-vision OCR; the
       app falls back to Tesseract and nags in the UI until set).

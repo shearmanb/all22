@@ -1,7 +1,7 @@
 // Tests for Pay Dirt's projections x salaries join. Run with: node --test
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseProjections, parseSalaries, perK, build } = require('./value');
+const { parseProjections, parseSalaries, perK, build, blend, priceFit } = require('./value');
 
 // Fantasy Points' weekly export: the merged-cell group header on row 1, the
 // real header on row 2, position and team both labelled "POS".
@@ -46,7 +46,7 @@ test('parseProjections says plainly when there is no projection column', () => {
 test('parseSalaries reads FanDuel\'s CSV by its labels, using the lobby nickname', () => {
   const rows = parseSalaries(FD);
   assert.equal(rows.length, 8);
-  assert.deepEqual(rows[1], { name: 'Puka Nacua', position: 'WR', team: 'LAR', opp: 'SF', salary: 8400, injury: 'Q' });
+  assert.deepEqual(rows[1], { name: 'Puka Nacua', position: 'WR', team: 'LAR', opp: 'SF', salary: 8400, injury: 'Q', id: '1-2', fppg: 18 });
   assert.equal(rows[3].name, 'Hollywood Brown');
   assert.equal(rows[5].position, 'DST');
 });
@@ -86,4 +86,51 @@ test('build joins projections to salaries and reports both kinds of miss', () =>
   assert.deepEqual(out.no_salary.map((r) => r.name), ['Tony Pollard']);
   // On the slate without a projection, most expensive first.
   assert.deepEqual(out.no_projection.map((r) => r.name), ['Lamar Jackson', 'Tony Brown']);
+});
+
+test('a player who has not played has no FanDuel average, not an average of zero', () => {
+  const rows = parseSalaries('"Id","Position","Nickname","FPPG","Played","Salary","Team","Opponent"\n' +
+    '"9-1","WR","Rookie Guy","0","0","4500","KC","LV"\n"9-2","WR","Vet Guy","12.5","5","6000","KC","LV"\n');
+  assert.equal(rows[0].fppg, null);
+  assert.equal(rows[1].fppg, 12.5);
+  // A pasted list carries neither an id nor an average.
+  const pasted = parseSalaries('Josh Allen QB BUF $9,200\n');
+  assert.equal(pasted[0].id, null);
+  assert.equal(pasted[0].fppg, null);
+});
+
+test('blend mixes in FanDuel\'s average only when asked and only when there is one', () => {
+  assert.equal(blend(20, 10, 0), 20);
+  assert.equal(blend(20, 10, 0.25), 17.5);
+  assert.equal(blend(20, null, 0.5), 20);
+  const plain = build(FP, FD);
+  const mixed = build(FP, FD, { fppgWeight: 0.5 });
+  const g0 = plain.rows.find((r) => r.name === 'Jahmyr Gibbs');
+  const g1 = mixed.rows.find((r) => r.name === 'Jahmyr Gibbs');
+  assert.equal(g0.fpts, 24.5);
+  assert.equal(g1.fpts, 22.3);              // (24.5 + 20.1) / 2
+  assert.equal(g1.fp_fpts, 24.5);           // both inputs ride along for the results check
+  assert.equal(g1.fppg, 20.1);
+  assert.equal(g1.value, 2.48);
+  assert.equal(g1.fd_id, '1-1');
+  assert.equal(mixed.fppg_weight, 0.5);
+});
+
+test('priceFit: points above the price line, per position, robust to the outlier it exists to find', () => {
+  const rows = [
+    { position: 'WR', salary: 4000, fpts: 8 }, { position: 'WR', salary: 5000, fpts: 10 },
+    { position: 'WR', salary: 6000, fpts: 12 }, { position: 'WR', salary: 7000, fpts: 14 },
+    { position: 'WR', salary: 8000, fpts: 16 }, { position: 'WR', salary: 4500, fpts: 17 },  // the value play
+    { position: 'WR', salary: 9000, fpts: 0, injury: 'O' },                                  // doesn't shape the line
+    { position: 'TE', salary: 5000, fpts: 9 },                                               // too few TEs: pooled line
+    { position: 'DST', salary: 4000, fpts: 7 },                                              // defenses never borrow
+  ];
+  const fits = priceFit(rows);
+  assert.equal(rows[0].over, 0);
+  assert.equal(rows[5].exp_fpts, 9);
+  assert.equal(rows[5].over, 8);
+  assert.equal(rows[6].over, -18);
+  assert.equal(fits.WR.pooled, false);
+  assert.equal(fits.TE.pooled, true);
+  assert.equal(rows[8].over, null);
 });
