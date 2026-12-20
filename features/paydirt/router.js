@@ -186,7 +186,7 @@ router.post('/slates/:id/projections', async (req, res) => {
 
 // ---------- kickoff windows (1:00 / late / other) ----------
 
-// Ask ESPN for the week's schedule again, now — the page's "Re-check kickoff
+// Look the week's schedule up again, now — the page's "Re-check kickoff
 // times" (after a failed lookup, or when the NFL has moved a game).
 router.post('/slates/:id/kickoffs', async (req, res) => {
   try {

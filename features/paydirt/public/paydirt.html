@@ -285,7 +285,7 @@
         <div id="pd-win-note" class="muted small section-gap"></div>
         <details id="pd-win-edit" class="section-gap">
           <summary class="muted small">Games and their kickoff windows</summary>
-          <p class="muted small section-gap">Kickoff times come from ESPN's schedule for the slate's week, read in Eastern time: <strong>1:00</strong> = Sunday early games, <strong>Late</strong> = Sunday 4:05 / 4:25, <strong>Other</strong> = everything else (Thursday, Saturday, Sunday night, Monday, London). Tap a different window to move a game — your choice is saved with this slate and wins over the schedule.</p>
+          <p class="muted small section-gap">Kickoff times come from the NFL schedule for the slate's week (the open nflverse game file, with ESPN as the backup), read in Eastern time: <strong>1:00</strong> = Sunday early games, <strong>Late</strong> = Sunday 4:05 / 4:25, <strong>Other</strong> = everything else (Thursday, Saturday, Sunday night, Monday, London). Tap a different window to move a game — your choice is saved with this slate and wins over the schedule.</p>
           <div id="pd-win-games"></div>
           <div class="row section-gap">
             <button id="pd-win-refresh" type="button" class="link">Re-check kickoff times</button>
@@ -603,7 +603,7 @@
     }
 
     // ---------- kickoff windows: one slate's players ----------
-    // The server stamps each row with its game, kickoff and window (ESPN's
+    // The server stamps each row with its game, kickoff and window (the NFL
     // schedule for the week, the owner's per-game override first). 'NONE' is
     // the players whose game has no window at all — shown, never guessed.
     function winMatches(r) {
