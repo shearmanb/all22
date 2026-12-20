@@ -10,6 +10,7 @@ const dk = require('./lib/dk');
 const results = require('./lib/results');
 const autoscore = require('./lib/autoscore');
 const settings = require('../../lib/settings');
+const schedule = require('../../lib/nfl-schedule');
 
 const router = express.Router();
 const hasDb = () => Boolean(process.env.DATABASE_URL);
@@ -98,14 +99,30 @@ router.post('/slates', async (req, res) => {
   }
 });
 
+// Which kickoff window each player's game is in (1:00 / late / other), so the
+// table can show one slate's players. Neither uploaded file says when a game
+// starts, so the week's schedule is looked up (lib/nfl-schedule.js) and each
+// row is stamped with game/kickoff/kick/window; the owner's own per-game
+// overrides outrank it. A lookup that fails does not cost the table: the rows
+// simply carry no window and `kickoffs.error` says why, on the page.
+async function attachKickoffs(data, s, opts) {
+  const week = s.nfl_week || data.week || null;
+  const season = autoscore.slateSeason(s);
+  let got = { games: [], source: null, fetched_at: null, error: null };
+  if (week) got = await schedule.getWeek(season, week, { refresh: Boolean((opts || {}).refreshKickoffs) });
+  else got.error = 'This slate\'s projections file didn\'t say which NFL week it is, so its kickoff times can\'t be looked up.';
+  const ann = schedule.annotate(data.rows, got.games, s.window_overrides);
+  data.kickoffs = { games: ann.games, unknown: ann.unknown, week, season, source: got.source, fetched_at: got.fetched_at, error: got.error };
+}
+
 // One saved slate, recomputed, plus the newest same-week Fantasy Points file
 // saved after this slate's projections were set (Fantasy Points re-publishes
 // over the weekend) — so the page can offer a one-tap update. Returns
 // { status, error } or { data }.
-async function loadSlate(id) {
+async function loadSlate(id, opts) {
   const { rows } = await pool.query(
     `SELECT id, name, nfl_week, season, created_at, projections_at, projections, salaries, dk_salaries, dk_source, dk_at,
-            actuals, actuals_source, actuals_at FROM dfs_slates WHERE id = $1`, [id]
+            actuals, actuals_source, actuals_at, window_overrides FROM dfs_slates WHERE id = $1`, [id]
   );
   if (!rows.length) return { status: 404, error: 'That saved slate no longer exists.' };
   const s = rows[0];
@@ -126,6 +143,7 @@ async function loadSlate(id) {
     season_guess: autoscore.slateSeason(s) };
   data.options = options;
   data.newer_projections = newer[0] || null;
+  await attachKickoffs(data, s, opts);
   return { data };
 }
 
@@ -163,6 +181,42 @@ router.post('/slates/:id/projections', async (req, res) => {
   } catch (err) {
     console.error(`POST /api/paydirt/slates/:id/projections: ${err.message}`);
     res.status(500).json({ ok: false, error: 'Could not update that slate\'s projections.' });
+  }
+});
+
+// ---------- kickoff windows (1:00 / late / other) ----------
+
+// Ask ESPN for the week's schedule again, now — the page's "Re-check kickoff
+// times" (after a failed lookup, or when the NFL has moved a game).
+router.post('/slates/:id/kickoffs', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saved slates need a database.' });
+    const out = await loadSlate(req.params.id, { refreshKickoffs: true });
+    if (out.error) return res.status(out.status).json({ ok: false, error: out.error });
+    res.json({ ok: true, data: out.data });
+  } catch (err) {
+    console.error(`POST /api/paydirt/slates/:id/kickoffs: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not re-check the kickoff times.' });
+  }
+});
+
+// The owner's own word on one game's window. Body: { game: "BUF|KC",
+// window: "early"|"late"|"other" } — or window null to go back to the schedule.
+router.put('/slates/:id/windows', async (req, res) => {
+  try {
+    if (!hasDb()) return res.status(400).json({ ok: false, error: 'Saved slates need a database.' });
+    const game = String((req.body || {}).game || '');
+    const win = (req.body || {}).window;
+    if (!schedule.GAME_KEY_RE.test(game)) return res.status(400).json({ ok: false, error: 'That game could not be identified — reopen the slate and try again.' });
+    if (win != null && !schedule.WINDOWS.includes(win)) return res.status(400).json({ ok: false, error: 'A game\'s window is 1:00, Late or Other.' });
+    const { rows } = win == null
+      ? await pool.query('UPDATE dfs_slates SET window_overrides = COALESCE(window_overrides, \'{}\'::jsonb) - $2::text WHERE id = $1 RETURNING id', [req.params.id, game])
+      : await pool.query('UPDATE dfs_slates SET window_overrides = COALESCE(window_overrides, \'{}\'::jsonb) || jsonb_build_object($2::text, $3::text) WHERE id = $1 RETURNING id', [req.params.id, game, win]);
+    if (!rows.length) return res.status(404).json({ ok: false, error: 'That saved slate no longer exists.' });
+    res.json({ ok: true, data: { game, window: win == null ? null : win } });
+  } catch (err) {
+    console.error(`PUT /api/paydirt/slates/:id/windows: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not save that game\'s window.' });
   }
 });
 

@@ -25,6 +25,12 @@
     .filters label.check, #pd-fill label.check { display: inline-flex; align-items: center; gap: 6px; }
     .filters label.check input, #pd-fill label.check input { width: auto; margin: 0; }
     #pd-misses li { padding: 2px 0; }
+    /* Kickoff windows */
+    #pd-win .chip-btn:disabled { opacity: 0.45; cursor: default; }
+    #pd-win-note.bad { color: var(--error-text); }
+    .win-game { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .win-game .who { flex: 1 1 170px; }
+    #pd-table td.kick { white-space: nowrap; }
     /* Two-handle salary range: two range inputs stacked on one track. */
     .sal-range { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
     .sal-range .track { position: relative; flex: 1 1 220px; height: 28px; }
@@ -263,6 +269,22 @@
         </div>
         <span id="pd-range-out" class="readout small"></span>
       </div>
+      <div id="pd-win-wrap" class="section-gap" hidden>
+        <div class="row">
+          <span class="small muted">Kickoff</span>
+          <span class="chip-row" id="pd-win"></span>
+        </div>
+        <div id="pd-win-note" class="muted small section-gap"></div>
+        <details id="pd-win-edit" class="section-gap">
+          <summary class="muted small">Games and their kickoff windows</summary>
+          <p class="muted small section-gap">Kickoff times come from ESPN's schedule for the slate's week, read in Eastern time: <strong>1:00</strong> = Sunday early games, <strong>Late</strong> = Sunday 4:05 / 4:25, <strong>Other</strong> = everything else (Thursday, Saturday, Sunday night, Monday, London). Tap a different window to move a game — your choice is saved with this slate and wins over the schedule.</p>
+          <div id="pd-win-games"></div>
+          <div class="row section-gap">
+            <button id="pd-win-refresh" type="button" class="link">Re-check kickoff times</button>
+            <span id="pd-win-source" class="muted small"></span>
+          </div>
+        </details>
+      </div>
       <div class="row section-gap">
         <span class="chip-row" id="pd-pos"></span>
         <span id="pd-count" class="muted small"></span>
@@ -365,10 +387,23 @@
     ];
     // Shown once the slate is scored.
     var ACTUAL_COLUMN = { key: 'actual', label: 'Actual', num: true, title: 'FanDuel points actually scored (Sleeper stats)' };
-    function columns() { return state.data && state.data.results ? COLUMNS.concat([ACTUAL_COLUMN]) : COLUMNS; }
+    // Shown once any game on the slate has a kickoff time or a window.
+    var KICK_COLUMN = { key: 'kickoff', label: 'Kick', asc: true, title: 'Kickoff, Eastern time' };
+    var WINDOWS = [
+      { key: 'early', label: '1:00', title: 'Sunday early games (1:00 PM Eastern)' },
+      { key: 'late', label: 'Late', title: 'Sunday late-afternoon games (4:05 / 4:25 PM Eastern)' },
+      { key: 'other', label: 'Other', title: 'Thursday, Saturday, Sunday night, Monday, London' },
+    ];
+    function windowLabel(key) { var w = WINDOWS.filter(function (x) { return x.key === key; })[0]; return w ? w.label : ''; }
+    function hasKicks() { return state.rows.some(function (r) { return r.kickoff || r.window; }); }
+    function columns() {
+      var cols = COLUMNS;
+      if (hasKicks()) { var at = cols.map(function (c) { return c.key; }).indexOf('opp') + 1; cols = cols.slice(0, at).concat([KICK_COLUMN], cols.slice(at)); }
+      return state.data && state.data.results ? cols.concat([ACTUAL_COLUMN]) : cols;
+    }
     var state = {
       fpText: '', fdText: '', rows: [], data: null,
-      sort: 'value', dir: -1, pos: 'ALL',
+      sort: 'value', dir: -1, pos: 'ALL', win: 'ALL',
     };
 
     function readFile(file) {
@@ -514,6 +549,9 @@
       state.arbByFd = {};
       if (data.arb) data.arb.rows.forEach(function (a) { if (a.fd_idx != null) state.arbByFd[a.fd_idx] = a; });
       state.options = data.options || { fppg_weight: w, dk_badge_pct: 5 };
+      // No kickoff times at all: open the panel that can fix it.
+      var ko = data.kickoffs;
+      if (ko && ko.error && !ko.games.some(function (g) { return g.window; })) $('pd-win-edit').open = true;
       $('pd-result').hidden = false;
       render();
       renderMisses();
@@ -555,6 +593,119 @@
       });
     }
 
+    // ---------- kickoff windows: one slate's players ----------
+    // The server stamps each row with its game, kickoff and window (ESPN's
+    // schedule for the week, the owner's per-game override first). 'NONE' is
+    // the players whose game has no window at all — shown, never guessed.
+    function winMatches(r) {
+      if (state.win === 'ALL') return true;
+      if (state.win === 'NONE') return !r.window;
+      return r.window === state.win;
+    }
+    function renderWin() {
+      var k = state.data && state.data.kickoffs;
+      $('pd-win-wrap').hidden = !k;
+      if (!k) return;
+      var games = k.games || [];
+      var count = function (key) { return games.filter(function (g) { return (g.window || 'NONE') === key; }).length; };
+      // A window this slate no longer has (another slate opened, a game moved).
+      if (state.win !== 'ALL' && !state.rows.some(winMatches)) state.win = 'ALL';
+      var wrap = $('pd-win');
+      wrap.textContent = '';
+      var chips = [{ key: 'ALL', label: 'All games', n: games.length }].concat(WINDOWS.map(function (w) {
+        return { key: w.key, label: w.label, title: w.title, n: count(w.key) };
+      }));
+      if (k.unknown) chips.push({ key: 'NONE', label: 'No time', title: 'Players whose game has no kickoff window yet', n: count('NONE') });
+      chips.forEach(function (c) {
+        var b = el('button', 'chip-btn' + (state.win === c.key ? ' on' : ''), c.label + (c.n ? ' \u00b7 ' + c.n : ''));
+        b.type = 'button';
+        if (c.title) b.title = c.title;
+        b.disabled = c.key !== 'ALL' && !state.rows.some(function (r) { return c.key === 'NONE' ? !r.window : r.window === c.key; });
+        b.addEventListener('click', function () { state.win = c.key; render(); });
+        wrap.appendChild(b);
+      });
+      // Under the chips: which games the chosen window is, or why there are none.
+      var note = $('pd-win-note');
+      var placed = games.some(function (g) { return g.window; });
+      var bits = [];
+      if (state.win === 'ALL') {
+        if (placed) bits.push(games.length + ' game' + (games.length === 1 ? '' : 's') + ' on this slate \u2014 tap a window to see only its players.');
+      } else {
+        var inWin = games.filter(function (g) { return (g.window || 'NONE') === state.win; });
+        var byKick = {}, order = [];
+        // Grouped by kickoff; a game with no known time is listed by name alone.
+        inWin.forEach(function (g) { var t = g.kick ? g.kick + ' ET' : ''; if (!byKick[t]) { byKick[t] = []; order.push(t); } byKick[t].push(g.label); });
+        bits.push(order.map(function (t) { return (t ? t + ': ' : '') + byKick[t].join(', '); }).join(' \u00b7 ') + '.');
+      }
+      // k.source is set once a schedule has ever been stored for this week.
+      if (k.error) bits.push((k.source ? 'Kickoff times could not be re-checked (showing the last copy): ' : 'Kickoff times could not be loaded: ') + k.error +
+        (placed ? '' : ' Open \u201cGames and their kickoff windows\u201d below to try again, or to set each game\u2019s window yourself.'));
+      else if (k.unknown && state.win === 'ALL') bits.push(k.unknown + ' player' + (k.unknown === 1 ? ' has' : 's have') + ' no kickoff window (the schedule doesn\u2019t list that game) \u2014 they show under All games and No time only.');
+      note.textContent = bits.join(' ');
+      note.className = 'small section-gap ' + (k.error && !placed ? 'bad' : 'muted');
+      renderWinGames();
+    }
+
+    function renderWinGames() {
+      var k = state.data.kickoffs;
+      var wrap = $('pd-win-games');
+      wrap.textContent = '';
+      $('pd-win-source').textContent = k.source ? k.source + ' \u00b7 checked ' + timeAgo(k.fetched_at) : '';
+      $('pd-win-refresh').hidden = !k.week;
+      if (!k.games.length) { wrap.appendChild(el('p', 'muted small', 'This slate\u2019s files name no opponents, so there are no games to list.')); return; }
+      k.games.forEach(function (g) {
+        var row = el('div', 'win-game');
+        var who = el('span', 'who');
+        who.appendChild(el('strong', null, g.label));
+        who.appendChild(el('span', 'muted small', ' \u00b7 ' + (g.kick ? g.kick + ' ET' : 'no kickoff time') + ' \u00b7 ' + g.players + ' players'));
+        row.appendChild(who);
+        var chips = el('span', 'chip-row');
+        WINDOWS.forEach(function (w) {
+          var b = el('button', 'chip-btn' + (g.window === w.key ? ' on' : ''), w.label);
+          b.type = 'button';
+          b.title = w.title;
+          b.addEventListener('click', function () { setWindow(g, w.key); });
+          chips.appendChild(b);
+        });
+        row.appendChild(chips);
+        if (g.set_by_you) {
+          var undo = el('button', 'link small', g.auto ? 'set by you \u2014 undo' : 'set by you \u2014 clear');
+          undo.type = 'button';
+          undo.addEventListener('click', function () { setWindow(g, null); });
+          row.appendChild(undo);
+        }
+        wrap.appendChild(row);
+      });
+    }
+
+    // Save the owner's window for one game, then re-stamp its players here —
+    // the server would only say the same thing, and a full reload would wipe
+    // the Fill the rest answer he may be looking at.
+    async function setWindow(g, win) {
+      var id = $('pd-saved').value;
+      if (!id || (win && win === g.window)) return;
+      // Tapping the window the schedule already gives is "no override", not one.
+      if (win && win === g.auto) win = null;
+      try { await apiPost('/api/paydirt/slates/' + id + '/windows', { game: g.key, window: win }, 'PUT'); } catch (e) { return; }
+      g.set_by_you = !!win;
+      g.window = win || g.auto || null;
+      state.rows.forEach(function (r) { if (r.game === g.key) r.window = g.window; });
+      state.data.kickoffs.unknown = state.rows.filter(function (r) { return !r.window; }).length;
+      render();
+    }
+
+    $('pd-win-refresh').addEventListener('click', async function () {
+      var id = $('pd-saved').value;
+      if (!id) return;
+      this.disabled = true;
+      try {
+        var data = await apiPost('/api/paydirt/slates/' + id + '/kickoffs', {});
+        show(data);
+        if (data.kickoffs && data.kickoffs.error) showError('Kickoff times could not be re-checked: ' + data.kickoffs.error);
+        else toast('Kickoff times re-checked');
+      } catch (e) { /* banner already shown */ } finally { this.disabled = false; }
+    });
+
     function filtered() {
       var q = $('pd-search').value.trim().toLowerCase();
       var minSal = Number($('pd-min-sal').value) || 0;
@@ -564,6 +715,7 @@
       return state.rows.filter(function (r) {
         if (state.pos === 'FLEX') { if (['RB', 'WR', 'TE'].indexOf(r.position) < 0) return false; }
         else if (state.pos !== 'ALL' && r.position !== state.pos) return false;
+        if (!winMatches(r)) return false;
         if (r.salary < minSal || r.salary > maxSal || r.fpts < minProj) return false;
         if (hideOut && (r.injury === 'O' || r.injury === 'IR')) return false;
         if (q) {
@@ -575,18 +727,24 @@
     }
 
     function render() {
+      renderWin();
       renderHead();
       renderPos();
       var key = state.sort, dir = state.dir;
       var col = columns().filter(function (c) { return c.key === key; })[0];
       var rows = filtered().sort(function (a, b) {
         var x = a[key], y = b[key];
+        // No kickoff time sorts last either way — it is not "earliest".
+        if (key === 'kickoff' && !x !== !y) return x ? -1 : 1;
         if (col && col.num) return ((x == null ? -Infinity : x) - (y == null ? -Infinity : y)) * dir || (b.value - a.value);
         return String(x || '').localeCompare(String(y || '')) * dir || (b.value - a.value);
       });
       $('pd-count').textContent = rows.length + ' of ' + state.rows.length + ' shown';
       var body = $('pd-body');
       body.textContent = '';
+      var showKick = hasKicks();
+      var autoWin = {};
+      (((state.data || {}).kickoffs || {}).games || []).forEach(function (g) { autoWin[g.key] = g.auto; });
       rows.forEach(function (r) {
         var tr = document.createElement('tr');
         tr.appendChild(el('td', 'num r', r.rank));
@@ -607,6 +765,12 @@
         var pos = el('td'); pos.appendChild(posBadge(r.position)); tr.appendChild(pos);
         tr.appendChild(el('td', null, r.team || '—'));
         tr.appendChild(el('td', 'muted', r.opp || '—'));
+        if (showKick) {
+          var kick = el('td', 'kick muted', r.kick || (r.window ? windowLabel(r.window) : '\u2014'));
+          // A game the owner moved keeps its real time and says where it went.
+          if (r.kick && r.window && r.window !== autoWin[r.game]) { kick.appendChild(document.createTextNode(' ')); kick.appendChild(el('span', 'pill accent', windowLabel(r.window))); }
+          tr.appendChild(kick);
+        }
         tr.appendChild(el('td', 'r', money(r.salary)));
         tr.appendChild(el('td', 'r', r.fpts.toFixed(1)));
         tr.appendChild(el('td', 'r val' + (r.value >= 3 ? ' hot' : r.value < 2 ? ' cold' : ''), r.value.toFixed(2)));
