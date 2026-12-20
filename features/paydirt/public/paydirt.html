@@ -26,7 +26,7 @@
     .filters label.check input, #pd-fill label.check input { width: auto; margin: 0; }
     #pd-misses li { padding: 2px 0; }
     /* Kickoff windows */
-    #pd-win .chip-btn:disabled { opacity: 0.45; cursor: default; }
+    #pd-win .chip-btn:disabled, #pd-fill-win .chip-btn:disabled { opacity: 0.45; cursor: default; }
     #pd-win-note.bad { color: var(--error-text); }
     .win-game { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
     .win-game .who { flex: 1 1 170px; }
@@ -214,6 +214,7 @@
         <summary><strong>Best stacks</strong> <span class="muted small">— a QB with his own receivers, ranked by points above price</span></summary>
         <p class="muted small section-gap">A quarterback and his pass-catchers score on the same plays, so playing them together raises your ceiling. Ranked by the group's combined <strong>Pts vs $</strong> (how far they project above what their salaries say), with total projection breaking ties. Ruled-out players are left out.</p>
         <div class="row section-gap"><span class="chip-row" id="pd-stack-size"></span></div>
+        <div id="pd-stack-win" class="muted small section-gap" hidden></div>
         <div id="pd-stack-list" class="section-gap"></div>
       </details>
     </div>
@@ -233,6 +234,13 @@
               <option value="1">QB + 1 of his receivers</option>
               <option value="2">QB + 2 (double stack)</option>
             </select></label>
+        </div>
+        <div id="pd-fill-win-wrap" class="section-gap" hidden>
+          <div class="row">
+            <span class="small muted">Games</span>
+            <span class="chip-row" id="pd-fill-win"></span>
+          </div>
+          <div id="pd-fill-win-note" class="muted small section-gap"></div>
         </div>
         <div id="pd-fill-from" class="muted small section-gap"></div>
         <div class="section-gap"><span class="field-label">Slots still open</span></div>
@@ -561,6 +569,7 @@
       $('pd-fill-out').textContent = '';
       $('pd-fill-msg').textContent = '';
       $('pd-fill-more').hidden = true;
+      fillState.result = null;
       loadLineup();
       renderStacks();
       showResults(data);
@@ -602,6 +611,35 @@
       if (state.win === 'NONE') return !r.window;
       return r.window === state.win;
     }
+    // The players Fill the rest and Best stacks may draw from: the chosen
+    // window's, so a late-slate lineup is never offered a 1:00 player. The
+    // table's other filters (search, salary, position) do NOT narrow it.
+    function poolRows() { return state.win === 'ALL' ? state.rows : state.rows.filter(winMatches); }
+    function winName() { return state.win === 'NONE' ? 'No time' : windowLabel(state.win); }
+    // "Sun 4:05 PM ET: NYJ @ ARI · Sun 4:25 PM ET: DAL @ LAR, DEN @ LV." — a
+    // game with no known time is listed by name alone.
+    function winGamesText() {
+      var games = ((state.data || {}).kickoffs || {}).games || [];
+      var byKick = {}, order = [];
+      games.filter(function (g) { return (g.window || 'NONE') === state.win; }).forEach(function (g) {
+        var t = g.kick ? g.kick + ' ET' : '';
+        if (!byKick[t]) { byKick[t] = []; order.push(t); }
+        byKick[t].push(g.label);
+      });
+      return order.map(function (t) { return (t ? t + ': ' : '') + byKick[t].join(', '); }).join(' \u00b7 ') + '.';
+    }
+    // The kickoff choice changed (a chip, or a game moved between windows):
+    // the table, the stacks and any combos on screen all follow it.
+    function poolChanged() {
+      render();
+      renderStacks();
+      if (fillState.result) runFill();
+    }
+    function setWin(key) {
+      if (state.win === key) return;
+      state.win = key;
+      poolChanged();
+    }
     function renderWin() {
       var k = state.data && state.data.kickoffs;
       $('pd-win-wrap').hidden = !k;
@@ -610,19 +648,22 @@
       var count = function (key) { return games.filter(function (g) { return (g.window || 'NONE') === key; }).length; };
       // A window this slate no longer has (another slate opened, a game moved).
       if (state.win !== 'ALL' && !state.rows.some(winMatches)) state.win = 'ALL';
-      var wrap = $('pd-win');
-      wrap.textContent = '';
       var chips = [{ key: 'ALL', label: 'All games', n: games.length }].concat(WINDOWS.map(function (w) {
         return { key: w.key, label: w.label, title: w.title, n: count(w.key) };
       }));
       if (k.unknown) chips.push({ key: 'NONE', label: 'No time', title: 'Players whose game has no kickoff window yet', n: count('NONE') });
-      chips.forEach(function (c) {
-        var b = el('button', 'chip-btn' + (state.win === c.key ? ' on' : ''), c.label + (c.n ? ' \u00b7 ' + c.n : ''));
-        b.type = 'button';
-        if (c.title) b.title = c.title;
-        b.disabled = c.key !== 'ALL' && !state.rows.some(function (r) { return c.key === 'NONE' ? !r.window : r.window === c.key; });
-        b.addEventListener('click', function () { state.win = c.key; render(); });
-        wrap.appendChild(b);
+      // The same chips above the table and inside Fill the rest: one choice,
+      // shown where each is used, so neither can disagree with the other.
+      [$('pd-win'), $('pd-fill-win')].forEach(function (wrap) {
+        wrap.textContent = '';
+        chips.forEach(function (c) {
+          var b = el('button', 'chip-btn' + (state.win === c.key ? ' on' : ''), c.label + (c.n ? ' \u00b7 ' + c.n : ''));
+          b.type = 'button';
+          if (c.title) b.title = c.title;
+          b.disabled = c.key !== 'ALL' && !state.rows.some(function (r) { return c.key === 'NONE' ? !r.window : r.window === c.key; });
+          b.addEventListener('click', function () { setWin(c.key); });
+          wrap.appendChild(b);
+        });
       });
       // Under the chips: which games the chosen window is, or why there are none.
       var note = $('pd-win-note');
@@ -631,11 +672,7 @@
       if (state.win === 'ALL') {
         if (placed) bits.push(games.length + ' game' + (games.length === 1 ? '' : 's') + ' on this slate \u2014 tap a window to see only its players.');
       } else {
-        var inWin = games.filter(function (g) { return (g.window || 'NONE') === state.win; });
-        var byKick = {}, order = [];
-        // Grouped by kickoff; a game with no known time is listed by name alone.
-        inWin.forEach(function (g) { var t = g.kick ? g.kick + ' ET' : ''; if (!byKick[t]) { byKick[t] = []; order.push(t); } byKick[t].push(g.label); });
-        bits.push(order.map(function (t) { return (t ? t + ': ' : '') + byKick[t].join(', '); }).join(' \u00b7 ') + '.');
+        bits.push(winGamesText());
       }
       // k.source is set once a schedule has ever been stored for this week.
       if (k.error) bits.push((k.source ? 'Kickoff times could not be re-checked (showing the last copy): ' : 'Kickoff times could not be loaded: ') + k.error +
@@ -643,6 +680,11 @@
       else if (k.unknown && state.win === 'ALL') bits.push(k.unknown + ' player' + (k.unknown === 1 ? ' has' : 's have') + ' no kickoff window (the schedule doesn\u2019t list that game) \u2014 they show under All games and No time only.');
       note.textContent = bits.join(' ');
       note.className = 'small section-gap ' + (k.error && !placed ? 'bad' : 'muted');
+      // Fill the rest: the same choice, and what it means for the combos.
+      $('pd-fill-win-wrap').hidden = !placed;
+      $('pd-fill-win-note').textContent = state.win === 'ALL'
+        ? 'Combos can use every game on the slate. Tap a window to build from only its games \u2014 the table below follows.'
+        : 'Combos use only the ' + winName() + ' games \u2014 ' + winGamesText() + ' Players already in your lineup stay, whatever game they are in.';
       renderWinGames();
     }
 
@@ -691,7 +733,7 @@
       g.window = win || g.auto || null;
       state.rows.forEach(function (r) { if (r.game === g.key) r.window = g.window; });
       state.data.kickoffs.unknown = state.rows.filter(function (r) { return !r.window; }).length;
-      render();
+      poolChanged();
     }
 
     $('pd-win-refresh').addEventListener('click', async function () {
@@ -871,7 +913,9 @@
 
     function runFill() {
       var budget = Number($('pd-fill-budget').value);
-      var out = PaydirtFill.fill(state.rows, {
+      var pool = poolRows();
+      var only = state.win === 'ALL' ? '' : ' from the ' + winName() + ' games only';
+      var out = PaydirtFill.fill(pool, {
         budget: budget, slots: fillState.slots, exclude: fillState.exclude,
         skipOut: $('pd-fill-skip-out').checked, limit: 10,
         stack: { min: Number($('pd-fill-stack').value) || 0, locked: lineupSummaryNow().filled },
@@ -883,12 +927,12 @@
       msg.className = 'small ' + (out.error ? 'bad' : 'muted');
       $('pd-fill-out').textContent = '';
       $('pd-fill-more').hidden = true;
-      if (out.error) { msg.textContent = out.error; return; }
+      if (out.error) { msg.textContent = out.error + (only ? ' (Looking' + only + ' \u2014 ' + pool.length + ' players.)' : ''); return; }
       var open = PaydirtFill.describeSlots(out.slots);
       msg.textContent = out.combos.length
-        ? 'Filling ' + open + ' with ' + money(budget) + ' — best by projected points' +
+        ? 'Filling ' + open + ' with ' + money(budget) + only + ' — best by projected points' +
           (out.stack ? (out.stack === 2 ? ', with a QB double stack' : ', with a QB stack') : '') + (out.truncated ? ' (search cut short on this big a slate; these are the best found, not proven best)' : '') + '.'
-        : 'Nothing fits ' + open + ' for ' + money(budget) + '.';
+        : 'Nothing fits ' + open + ' for ' + money(budget) + only + '.';
       showMoreCombos();
     }
 
@@ -1153,8 +1197,11 @@
       });
       var list = $('pd-stack-list');
       list.textContent = '';
-      var stacks = PaydirtFill.bestStacks(state.rows, { size: stackSize, limit: 12 });
-      if (!stacks.length) { list.appendChild(el('p', 'muted small', 'No quarterback on this slate has a projected receiver.')); return; }
+      var only = state.win !== 'ALL';
+      $('pd-stack-win').hidden = !only;
+      $('pd-stack-win').textContent = only ? 'Stacks from the ' + winName() + ' games only \u2014 the Kickoff choice above the table (and in Fill the rest) sets this.' : '';
+      var stacks = PaydirtFill.bestStacks(poolRows(), { size: stackSize, limit: 12 });
+      if (!stacks.length) { list.appendChild(el('p', 'muted small', only ? 'No quarterback in the ' + winName() + ' games has a projected receiver.' : 'No quarterback on this slate has a projected receiver.')); return; }
       stacks.forEach(function (st) {
         var row = el('div', 'stack-row');
         var who = el('div', 'who');
