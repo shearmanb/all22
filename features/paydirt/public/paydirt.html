@@ -27,7 +27,7 @@
     #pd-misses li { padding: 2px 0; }
     /* Kickoff windows */
     #pd-win .chip-btn.empty, #pd-fill-win .chip-btn.empty { opacity: 0.45; }
-    #pd-win-why { color: var(--warn-text); font-weight: 600; }
+    #pd-win-why, #pd-win-gap { color: var(--warn-text); font-weight: 600; }
     #pd-win-note.bad { color: var(--error-text); }
     .win-game { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
     .win-game .who { flex: 1 1 170px; }
@@ -285,6 +285,8 @@
         </div>
         <div id="pd-win-why" class="small section-gap" hidden></div>
         <div id="pd-win-note" class="muted small section-gap"></div>
+        <div id="pd-win-gap" class="small section-gap" hidden></div>
+        <div id="pd-win-files" class="muted small section-gap" hidden></div>
         <details id="pd-win-edit" class="section-gap">
           <summary class="muted small">Games and their kickoff windows</summary>
           <p class="muted small section-gap">Kickoff times come from the NFL schedule for the slate's week (the open nflverse game file, with ESPN as the backup), read in Eastern time: <strong>1:00</strong> = Sunday early games, <strong>Late</strong> = Sunday 4:05 / 4:25, <strong>Other</strong> = everything else (Thursday, Saturday, Sunday night, Monday, London). Tap a different window to move a game — your choice is saved with this slate and wins over the schedule.</p>
@@ -670,6 +672,56 @@
       else text += ' Tap a window to see only its players.';
       return text;
     }
+    // What each of the slate's two files holds, counted from the file itself
+    // (kickoffs.files) — so "where are the late games?" is answered by the
+    // saved files, not by a guess about them.
+    function nGames(n) { return n + ' game' + (n === 1 ? '' : 's'); }
+    function gameNames(list) { return list.map(function (g) { return g.label; }).join(', '); }
+    function byWindowText(list) {
+      var parts = [];
+      WINDOWS.concat([{ key: 'NONE', label: 'No time' }]).forEach(function (w) {
+        var mine = list.filter(function (g) { return (g.window || 'NONE') === w.key; });
+        if (mine.length) parts.push(w.label + ' \u2014 ' + gameNames(mine));
+      });
+      return parts.join('; ');
+    }
+    function filesText() {
+      var f = ((state.data || {}).kickoffs || {}).files;
+      if (!f) return '';
+      var text = 'What this slate was built from \u2014 FanDuel\u2019s file: ' + f.fanduel.players + ' players in ' + nGames(f.fanduel.games) +
+        '. Fantasy Points\u2019 file: ' + f.projections.players + ' projected players on ' + f.projections.teams + ' teams. ' +
+        'In the table (a projection AND a salary): ' + f.table.players + ' players in ' + nGames(f.table.games) + '.';
+      var only = f.fp_only;
+      if (only.teams.length) {
+        text += ' Projected by Fantasy Points but not listed in this FanDuel file: ' +
+          (only.games.length ? byWindowText(only.games) : only.teams.join(', ')) + '.';
+      }
+      return text;
+    }
+    // Games FanDuel's file lists that put nobody in the table, and why.
+    function gapText() {
+      var f = ((state.data || {}).kickoffs || {}).files;
+      if (!f || !f.unprojected.length) return '';
+      var noProj = f.unprojected.filter(function (g) { return !g.projected; });
+      var unmatched = f.unprojected.filter(function (g) { return g.projected; });
+      var out = [];
+      if (noProj.length) out.push(nGames(noProj.length) + ' in FanDuel\u2019s file ' + (noProj.length === 1 ? 'has' : 'have') + ' no player in the table: ' + gameNames(noProj) +
+        '. The Fantasy Points file this slate uses has no projections for those teams, so there are no points to show for them. Build the slate again with a Fantasy Points file that covers them (New slate, at the top).');
+      if (unmatched.length) out.push(gameNames(unmatched) + ': FanDuel lists these players and Fantasy Points projects them, but none of the names matched \u2014 that is a fault in the matching, not in your files. Send this line to Claude.');
+      return out.join(' ');
+    }
+    // The answer to a tap on a window that shows nobody.
+    function emptyWhy(c) {
+      var k = state.data.kickoffs;
+      var inFile = (k.games || []).filter(function (g) { return (g.window || 'NONE') === c.key; });
+      if (inFile.length) {
+        return 'FanDuel\u2019s file has ' + nGames(inFile.length) + ' under ' + c.label + ' (' + gameNames(inFile) + '), but no player in ' +
+          (inFile.length === 1 ? 'it' : 'them') + ' made the table \u2014 the line below says why.';
+      }
+      var fpHas = k.files ? k.files.fp_only.games.filter(function (g) { return (g.window || 'NONE') === c.key; }) : [];
+      return 'The FanDuel file saved with this slate lists no ' + c.label + ' games.' +
+        (fpHas.length ? ' Fantasy Points projects ' + gameNames(fpHas) + ', but none of those teams is in that FanDuel file.' : '') + slateMakeup(true);
+    }
     function renderWin() {
       var k = state.data && state.data.kickoffs;
       $('pd-win-wrap').hidden = !k;
@@ -696,7 +748,7 @@
           if (empty) b.classList.add('empty');
           b.addEventListener('click', function () {
             if (!empty) { setWin(c.key); return; }
-            state.winWhy = 'No ' + c.label + ' games on this slate \u2014 its FanDuel file doesn\u2019t include any.' + slateMakeup(true);
+            state.winWhy = emptyWhy(c);
             render();
           });
           wrap.appendChild(b);
@@ -719,6 +771,11 @@
       else if (k.unknown && state.win === 'ALL') bits.push(k.unknown + ' player' + (k.unknown === 1 ? ' has' : 's have') + ' no kickoff window (the schedule doesn\u2019t list that game) \u2014 they show under All games and No time only.');
       note.textContent = bits.join(' ');
       note.className = 'small section-gap ' + (k.error && !placed ? 'bad' : 'muted');
+      var gap = gapText(), files = filesText();
+      $('pd-win-gap').hidden = !gap;
+      $('pd-win-gap').textContent = gap;
+      $('pd-win-files').hidden = !files;
+      $('pd-win-files').textContent = files;
       // Fill the rest: the same choice, and what it means for the combos.
       $('pd-fill-win-wrap').hidden = !placed;
       $('pd-fill-win-note').textContent = state.win === 'ALL'
@@ -738,7 +795,8 @@
         var row = el('div', 'win-game');
         var who = el('span', 'who');
         who.appendChild(el('strong', null, g.label));
-        who.appendChild(el('span', 'muted small', ' \u00b7 ' + (g.kick ? g.kick + ' ET' : 'no kickoff time') + ' \u00b7 ' + g.players + ' players'));
+        who.appendChild(el('span', 'muted small', ' \u00b7 ' + (g.kick ? g.kick + ' ET' : 'no kickoff time') + ' \u00b7 ' +
+          (g.players ? g.players + ' players' : 'no player in the table' + (g.listed ? ' (' + g.listed + ' in FanDuel\u2019s file)' : ''))));
         row.appendChild(who);
         var chips = el('span', 'chip-row');
         WINDOWS.forEach(function (w) {

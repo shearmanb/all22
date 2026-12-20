@@ -11,6 +11,7 @@ const results = require('./lib/results');
 const autoscore = require('./lib/autoscore');
 const settings = require('../../lib/settings');
 const schedule = require('../../lib/nfl-schedule');
+const slateGames = require('./lib/slategames');
 
 const router = express.Router();
 const hasDb = () => Boolean(process.env.DATABASE_URL);
@@ -146,9 +147,21 @@ async function attachKickoffs(data, s, opts) {
   let got = { games: [], source: null, fetched_at: null, error: null };
   if (week) got = await schedule.getWeek(season, week, { refresh: Boolean((opts || {}).refreshKickoffs) });
   else got.error = 'This slate\'s projections file didn\'t say which NFL week it is, so its kickoff times can\'t be looked up.';
-  const ann = schedule.annotate(data.rows, got.games, s.window_overrides);
+  // The slate's games are read from FanDuel's file itself, not from the joined
+  // table: a game with no projected player is still on the slate, and the page
+  // must be able to say so instead of concluding the file doesn't have it.
+  let ann;
+  try {
+    ann = slateGames.describe({
+      rows: data.rows, salaries: value.parseSalaries(s.salaries), projections: value.parseProjections(s.projections),
+      games: got.games, overrides: s.window_overrides,
+    });
+  } catch (e) {
+    console.error(`paydirt slate ${s.id} games: ${e.message}`);
+    ann = schedule.annotate(data.rows, got.games, s.window_overrides);
+  }
   data.kickoffs = { games: ann.games, unknown: ann.unknown, week, season, source: got.source, fetched_at: got.fetched_at, error: got.error,
-    shape: schedule.slateShape(ann.games) };
+    shape: schedule.slateShape(ann.games), files: ann.files || null };
 }
 
 // One saved slate, recomputed, plus the newest same-week Fantasy Points file
