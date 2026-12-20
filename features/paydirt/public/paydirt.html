@@ -26,7 +26,8 @@
     .filters label.check input, #pd-fill label.check input { width: auto; margin: 0; }
     #pd-misses li { padding: 2px 0; }
     /* Kickoff windows */
-    #pd-win .chip-btn:disabled, #pd-fill-win .chip-btn:disabled { opacity: 0.45; cursor: default; }
+    #pd-win .chip-btn.empty, #pd-fill-win .chip-btn.empty { opacity: 0.45; }
+    #pd-win-why { color: var(--warn-text); font-weight: 600; }
     #pd-win-note.bad { color: var(--error-text); }
     .win-game { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
     .win-game .who { flex: 1 1 170px; }
@@ -282,6 +283,7 @@
           <span class="small muted">Kickoff</span>
           <span class="chip-row" id="pd-win"></span>
         </div>
+        <div id="pd-win-why" class="small section-gap" hidden></div>
         <div id="pd-win-note" class="muted small section-gap"></div>
         <details id="pd-win-edit" class="section-gap">
           <summary class="muted small">Games and their kickoff windows</summary>
@@ -411,7 +413,7 @@
     }
     var state = {
       fpText: '', fdText: '', rows: [], data: null,
-      sort: 'value', dir: -1, pos: 'ALL', win: 'ALL',
+      sort: 'value', dir: -1, pos: 'ALL', win: 'ALL', winWhy: '',
     };
 
     function readFile(file) {
@@ -443,7 +445,9 @@
       none.value = '';
       sel.appendChild(none);
       slates.forEach(function (s) {
-        var o = el('option', null, s.name + ' · saved ' + timeAgo(s.created_at));
+        // "1:00 slate, 8 games" — two slates of one week are otherwise twins.
+        var kind = s.label ? ' · ' + s.label + (s.games ? ', ' + s.games + ' game' + (s.games === 1 ? '' : 's') : '') : '';
+        var o = el('option', null, s.name + kind + ' · saved ' + timeAgo(s.created_at));
         o.value = s.id;
         sel.appendChild(o);
       });
@@ -528,6 +532,7 @@
     // ---------- the table ----------
     function show(data) {
       state.data = data;
+      state.winWhy = '';
       // Value rank within position, over the whole slate (not the filtered view),
       // so "WR3 by value" means the same thing however the table is narrowed.
       var byPos = {};
@@ -539,7 +544,8 @@
       state.rows = data.rows;
       setRangeBounds();
       var s = data.slate;
-      $('pd-saved-note').textContent = s ? (s.name + (data.week ? ' · week ' + data.week : '') +
+      var shape = (data.kickoffs || {}).shape;
+      $('pd-saved-note').textContent = s ? (s.name + (data.week ? ' · week ' + data.week : '') + (shape && shape.label ? ' · ' + shape.label : '') +
         ' · projections from ' + FpFiles.when({ created_at: s.projections_at || s.created_at })) : '';
       // Fantasy Points re-published since this slate was built: one tap swaps in
       // the new projections and keeps the FanDuel salaries.
@@ -636,9 +642,33 @@
       if (fillState.result) runFill();
     }
     function setWin(key) {
-      if (state.win === key) return;
+      state.winWhy = '';
+      if (state.win === key) { render(); return; }
       state.win = key;
       poolChanged();
+    }
+    // What this slate is made of, in words: "8 games on this slate: 8 at
+    // 1:00." When every game is in one window the other chips have nothing to
+    // show, and the reason is the FanDuel file, not the filter — so say that,
+    // and what to do about it. `why` = the answer to a tap on an empty chip:
+    // only the what-to-do, and only when the line below isn't already saying it.
+    var OTHER_SLATE_HINT = ' To see another slate\u2019s players, save a slate from a FanDuel contest that includes those games (New slate, at the top) \u2014 the picker labels each saved slate.';
+    function slateMakeup(why) {
+      var games = ((state.data || {}).kickoffs || {}).games || [];
+      var n = { early: 0, late: 0, other: 0, NONE: 0 };
+      games.forEach(function (g) { n[g.window || 'NONE']++; });
+      var parts = [];
+      if (n.early) parts.push(n.early + ' at 1:00');
+      if (n.late) parts.push(n.late + ' late');
+      if (n.other) parts.push(n.other + ' other');
+      if (n.NONE) parts.push(n.NONE + ' with no kickoff time');
+      var text = games.length + ' game' + (games.length === 1 ? '' : 's') + ' on this slate: ' + parts.join(', ') + '.';
+      var kinds = WINDOWS.filter(function (w) { return n[w.key] > 0; });
+      var only = kinds.length === 1 && !n.NONE;
+      if (why) return only && state.win === 'ALL' ? '' : OTHER_SLATE_HINT;
+      if (only) text += ' Every game in this FanDuel file is ' + (kinds[0].key === 'other' ? 'an Other' : kinds[0].key === 'early' ? 'a 1:00' : 'a Late') + ' game, so the other windows have no players.' + OTHER_SLATE_HINT;
+      else text += ' Tap a window to see only its players.';
+      return text;
     }
     function renderWin() {
       var k = state.data && state.data.kickoffs;
@@ -660,8 +690,15 @@
           var b = el('button', 'chip-btn' + (state.win === c.key ? ' on' : ''), c.label + (c.n ? ' \u00b7 ' + c.n : ''));
           b.type = 'button';
           if (c.title) b.title = c.title;
-          b.disabled = c.key !== 'ALL' && !state.rows.some(function (r) { return c.key === 'NONE' ? !r.window : r.window === c.key; });
-          b.addEventListener('click', function () { setWin(c.key); });
+          // A window with no players on this slate still answers a tap — with
+          // why — instead of sitting there greyed out and silent.
+          var empty = c.key !== 'ALL' && !state.rows.some(function (r) { return c.key === 'NONE' ? !r.window : r.window === c.key; });
+          if (empty) b.classList.add('empty');
+          b.addEventListener('click', function () {
+            if (!empty) { setWin(c.key); return; }
+            state.winWhy = 'No ' + c.label + ' games on this slate \u2014 its FanDuel file doesn\u2019t include any.' + slateMakeup(true);
+            render();
+          });
           wrap.appendChild(b);
         });
       });
@@ -669,8 +706,10 @@
       var note = $('pd-win-note');
       var placed = games.some(function (g) { return g.window; });
       var bits = [];
+      $('pd-win-why').hidden = !state.winWhy;
+      $('pd-win-why').textContent = state.winWhy || '';
       if (state.win === 'ALL') {
-        if (placed) bits.push(games.length + ' game' + (games.length === 1 ? '' : 's') + ' on this slate \u2014 tap a window to see only its players.');
+        if (placed) bits.push(slateMakeup(false));
       } else {
         bits.push(winGamesText());
       }

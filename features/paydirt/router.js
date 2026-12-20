@@ -68,10 +68,45 @@ router.post('/build', async (req, res) => {
   }
 });
 
+// Which slate each saved slate IS — "1:00 slate", "Late slate", "Main slate
+// (1:00 + Late)" — from the games in its FanDuel file, so two slates saved for
+// the same week can be told apart in the picker. Only the newest few are
+// labelled (each needs its salaries file read), only the newest one's week may
+// be looked up over the network, and a slate that can't be read just goes
+// without a label — the list itself never fails over this.
+const LABELLED_SLATES = 25;
+async function labelSlates(list) {
+  if (!list.length) return;
+  try {
+    const { rows } = await pool.query('SELECT id, nfl_week, season, created_at, salaries, window_overrides FROM dfs_slates ORDER BY created_at DESC LIMIT $1', [LABELLED_SLATES]);
+    const weeks = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const s = rows[i];
+      const entry = list.find((x) => x.id === s.id);
+      if (!entry || !s.nfl_week) continue;
+      const season = autoscore.slateSeason(s);
+      const key = `${season}:${s.nfl_week}`;
+      if (!weeks.has(key)) {
+        const got = i === 0 ? await schedule.getWeek(season, s.nfl_week) : await schedule.storedWeek(season, s.nfl_week);
+        weeks.set(key, (got && got.games) || []);
+      }
+      try {
+        const fd = value.parseSalaries(s.salaries).map((r) => ({ team: r.team, opp: r.opp }));
+        const shape = schedule.slateShape(schedule.annotate(fd, weeks.get(key), s.window_overrides).games);
+        entry.games = shape.games;
+        entry.label = shape.label;
+      } catch (e) { /* an unreadable slate says so when it is opened */ }
+    }
+  } catch (e) {
+    console.error(`GET /api/paydirt/slates labels: ${e.message}`);
+  }
+}
+
 router.get('/slates', async (req, res) => {
   try {
     if (!hasDb()) return res.json({ ok: true, data: [] });
     const { rows } = await pool.query('SELECT id, name, nfl_week, season, created_at FROM dfs_slates ORDER BY created_at DESC LIMIT 100');
+    await labelSlates(rows);
     res.json({ ok: true, data: rows });
   } catch (err) {
     console.error(`GET /api/paydirt/slates: ${err.message}`);
@@ -112,7 +147,8 @@ async function attachKickoffs(data, s, opts) {
   if (week) got = await schedule.getWeek(season, week, { refresh: Boolean((opts || {}).refreshKickoffs) });
   else got.error = 'This slate\'s projections file didn\'t say which NFL week it is, so its kickoff times can\'t be looked up.';
   const ann = schedule.annotate(data.rows, got.games, s.window_overrides);
-  data.kickoffs = { games: ann.games, unknown: ann.unknown, week, season, source: got.source, fetched_at: got.fetched_at, error: got.error };
+  data.kickoffs = { games: ann.games, unknown: ann.unknown, week, season, source: got.source, fetched_at: got.fetched_at, error: got.error,
+    shape: schedule.slateShape(ann.games) };
 }
 
 // One saved slate, recomputed, plus the newest same-week Fantasy Points file
