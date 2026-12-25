@@ -70,7 +70,19 @@
   // opts: { budget, slots, exclude: [names], limit, skipOut (default true),
   //         stack: { min: 0|1|2, locked: [rows] },
   //         noDefenseClash: true → never pair a defense with players it faces
-  //           (locked rows count) }
+  //           (locked rows count),
+  //         --- hooks the rule builder (paydirt-build.js) drives the same
+  //         --- exact search through; every one only ever REMOVES lineups:
+  //         flex: ['RB','WR']   positions the Flex slot may take (default all three)
+  //         minSalary           the slots must spend at least this much
+  //         floor               only combos projecting MORE than this are wanted
+  //                             (another search already holds better ones)
+  //         prune(row, picked)  true → this player can't join the rows already
+  //                             picked in this search, whatever follows
+  //         accept(picked)      false → the finished set breaks a rule
+  //         nodeCap             search budget (default NODE_CAP)
+  //         boundOnly: true     no search: result.upper(budget) is the most these
+  //                             slots could project for that money }
   // Returns { combos: [{ players: [{ slot, ...row }], salary, fpts, left }],
   //           slots, budget, truncated, cheapest, error }
   function fill(rows, opts) {
@@ -79,7 +91,16 @@
     var slots = expandSlots(opts.slots);
     var limit = Math.max(1, Math.round(Number(opts.limit)) || DEFAULT_LIMIT);
     var skipOut = opts.skipOut !== false;
-    var result = { combos: [], slots: slots, budget: budget, truncated: false, cheapest: null, error: null, stack: 0 };
+    var result = { combos: [], slots: slots, budget: budget, truncated: false, cheapest: null, error: null, stack: 0, nodes: 0 };
+    var prune = typeof opts.prune === 'function' ? opts.prune : null;
+    var accept = typeof opts.accept === 'function' ? opts.accept : null;
+    var floor = isFinite(Number(opts.floor)) && opts.floor !== null && opts.floor !== undefined ? Number(opts.floor) : -Infinity;
+    var minSalary = Math.max(0, Number(opts.minSalary) || 0);
+    var nodeCap = Math.max(1000, Math.round(Number(opts.nodeCap)) || NODE_CAP);
+    var flexOk = Array.isArray(opts.flex) && opts.flex.length
+      ? SLOT_POSITIONS.FLEX.filter(function (p) { return opts.flex.indexOf(p) >= 0; }) : SLOT_POSITIONS.FLEX;
+    function positionsOf(slot) { return slot === 'FLEX' ? flexOk : SLOT_POSITIONS[slot]; }
+    if (opts.boundOnly) result.upper = function () { return -Infinity; };
     var stackMin = Math.max(0, Math.min(3, Math.round(Number(opts.stack && opts.stack.min)) || 0));
     var locked = (opts.stack && opts.stack.locked) || [];
     var lockedQb = null, lockedMates = {};
@@ -126,7 +147,7 @@
     // still sorted by projection so the bound break below is valid.
     var cands = slots.map(function (slot) {
       var list = [];
-      SLOT_POSITIONS[slot].forEach(function (p) {
+      positionsOf(slot).forEach(function (p) {
         (byPos[p] || []).forEach(function (r, i) { list.push({ row: r, pos: p, idx: i }); });
       });
       list.sort(function (a, b) { return (b.row.fpts - a.row.fpts) || (a.row.salary - b.row.salary); });
@@ -143,14 +164,15 @@
     // ignoring money (bestAhead), the lowest salary (minAhead), and the lowest
     // salary per slot (minSal).
     var n = slots.length;
-    var bestAhead = new Array(n + 1), minAhead = new Array(n + 1), minSal = new Array(n);
-    bestAhead[n] = 0; minAhead[n] = 0;
+    var bestAhead = new Array(n + 1), minAhead = new Array(n + 1), minSal = new Array(n), maxAhead = new Array(n + 1);
+    bestAhead[n] = 0; minAhead[n] = 0; maxAhead[n] = 0;
     for (var i = n - 1; i >= 0; i--) {
-      var best = 0, cheap = Infinity;
-      cands[i].forEach(function (c) { if (c.row.fpts > best) best = c.row.fpts; if (c.row.salary < cheap) cheap = c.row.salary; });
+      var best = 0, cheap = Infinity, dear = 0;
+      cands[i].forEach(function (c) { if (c.row.fpts > best) best = c.row.fpts; if (c.row.salary < cheap) cheap = c.row.salary; if (c.row.salary > dear) dear = c.row.salary; });
       bestAhead[i] = bestAhead[i + 1] + best;
       minSal[i] = cheap;
       minAhead[i] = minAhead[i + 1] + cheap;
+      maxAhead[i] = maxAhead[i + 1] + dear;
     }
     result.cheapest = minAhead[0];
     if (minAhead[0] > budget) {
@@ -238,6 +260,11 @@
       return Math.min(a, b);
     }
 
+    if (opts.boundOnly) {
+      result.upper = function (money) { return boundAhead(0, Number(money)); };
+      return result;
+    }
+
     for (var cs = n; cs >= 0; cs--) {
       catcherSlotsAhead[cs] = cs === n ? 0 : catcherSlotsAhead[cs + 1] + (['WR', 'TE', 'FLEX'].indexOf(slots[cs]) >= 0 ? 1 : 0);
     }
@@ -249,7 +276,8 @@
     var chosen = new Array(n);
     var lastIdx = {};        // position -> index of the last player drawn from it
 
-    function threshold() { return found.length >= limit ? found[found.length - 1].fpts : -Infinity; }
+    var picked = [];         // the rows chosen so far, for the rule hooks
+    function threshold() { return found.length >= limit ? Math.max(floor, found[found.length - 1].fpts) : floor; }
     function record(fpts, salary) {
       var players = chosen.map(function (c, k) {
         var p = {};
@@ -270,6 +298,9 @@
       if (result.truncated) return;
       if (i === n) {
         if (stackMin && (!stackQb || stackHave < stackMin)) return;
+        if (salary < minSalary) return;
+        if (fpts <= floor && floor > -Infinity) return;
+        if (accept && !accept(picked)) return;
         record(fpts, salary);
         return;
       }
@@ -278,7 +309,7 @@
       // strictly later in it is what keeps {A, B} from also appearing as {B, A}.
       var start = i > 0 && slots[i] === slots[i - 1] ? pickedK[i - 1] + 1 : 0;
       for (var k = start; k < list.length; k++) {
-        if (++nodes > NODE_CAP) { result.truncated = true; return; }
+        if (++nodes > nodeCap) { result.truncated = true; return; }
         var c = list[k];
         // Sorted by projection: nothing after this can beat the Nth found.
         if (fpts + c.row.fpts + bestAhead[i + 1] < threshold()) break;
@@ -286,6 +317,7 @@
         // as does a branch whose affordable finish can't beat the Nth found.
         var spent = salary + c.row.salary;
         if (spent + minAhead[i + 1] > budget) continue;
+        if (minSalary && spent + maxAhead[i + 1] < minSalary) continue;
         if (i + 1 < n && fpts + c.row.fpts + boundAhead(i + 1, budget - spent) < threshold()) continue;
         // FLEX after a dedicated slot of the same position takes the later
         // player, so WR=A/FLEX=B and WR=B/FLEX=A are one lineup, found once.
@@ -305,10 +337,13 @@
           else if (stackQb && CATCHERS[c.row.position] && c.row.team && c.row.team === stackQb.team) stackHave++;
           if (stackQb && stackHave + catcherSlotsAhead[i + 1] < stackMin) { stackQb = prevQb; stackHave = prevHave; continue; }
         }
+        if (prune && prune(c.row, picked)) { stackQb = prevQb; stackHave = prevHave; continue; }
         chosen[i] = c;
         pickedK[i] = k;
         lastIdx[c.pos] = c.idx;
+        picked.push(c.row);
         dfs(i + 1, fpts + c.row.fpts, salary + c.row.salary);
+        picked.pop();
         if (prev < 0) delete lastIdx[c.pos]; else lastIdx[c.pos] = prev;
         stackQb = prevQb; stackHave = prevHave;
         if (result.truncated) return;
@@ -316,6 +351,7 @@
     }
     dfs(0, 0, 0);
     result.combos = found;
+    result.nodes = nodes;
     return result;
   }
 
@@ -435,6 +471,9 @@
     LINEUP: LINEUP,
     SALARY_CAP: SALARY_CAP,
     DEFAULT_LIMIT: DEFAULT_LIMIT,
+    NODE_CAP: NODE_CAP,
+    nameKey: nameKey,
+    isOut: isOut,
     expandSlots: expandSlots,
     describeSlots: describeSlots,
     fill: fill,

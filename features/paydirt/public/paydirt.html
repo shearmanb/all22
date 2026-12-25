@@ -107,6 +107,34 @@
     .lineup-totals .big { font-size: 1.15rem; font-weight: 800; }
     .lineup-totals .over-cap { color: var(--error-text); }
     #pd-lineup-warn { color: var(--error-text); }
+    /* Builder */
+    .bld-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 10px; }
+    .bld-label { font-weight: 700; min-width: 5.2em; }
+    .bld-hint { flex: 1 1 100%; }
+    .bld-rules { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .bld-rules > summary { cursor: pointer; line-height: 1.5; }
+    .bld-sec { margin-top: 16px; }
+    .bld-sec h4 { margin: 0 0 2px; font-size: 0.95rem; }
+    .bld-tick { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; line-height: 1.35; }
+    .bld-tick input { width: auto; margin: 3px 0 0; flex: 0 0 auto; }
+    .bld-if { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 8px; }
+    .bld-if input[type=search] { flex: 1 1 210px; min-width: 0; }
+    .bld-if select { width: auto; }
+    .bld-list { margin-top: 6px; }
+    .bld-list .chip-btn { white-space: normal; text-align: left; }
+    .bld-pair { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    #pd-build-card input.bld-num { width: 84px; flex: 0 0 auto; }
+    .bld-sub { margin-top: 10px; font-weight: 700; }
+    .bld-dials { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 10px; margin-top: 4px; }
+    .bld-dials.wide { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+    .bld-dial { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .bld-expo { margin: 6px 0 2px; }
+    .bld-piece { line-height: 1.9; }
+    .bld-player { white-space: nowrap; }
+    .bld-leads { font-weight: 800; color: var(--accent-strong); }
+    .bld-why { margin-top: 4px; color: var(--text-dim); }
+    #pd-build-msg.bad { color: var(--error-text); }
+    #pd-lineup-rules { color: var(--warn-text); }
     .stack-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
     .stack-row .who { flex: 1 1 220px; }
     .acc td, .acc th { padding: 3px 10px 3px 0; text-align: right; }
@@ -191,6 +219,7 @@
         <span id="pd-lu-act-wrap" hidden>Actual <span id="pd-lu-act" class="big"></span></span>
       </div>
       <div id="pd-lineup-warn" class="small section-gap"></div>
+      <div id="pd-lineup-rules" class="small"></div>
       <table class="lineup section-gap"><tbody id="pd-lineup"></tbody></table>
       <div class="row section-gap">
         <button id="pd-lu-fill" type="button">Fill the rest</button>
@@ -210,14 +239,18 @@
       </details>
     </div>
 
-    <div id="pd-stacks-card" class="card" hidden>
-      <details id="pd-stacks">
-        <summary><strong>Best stacks</strong> <span class="muted small">— a QB with his own receivers, ranked by points above price</span></summary>
-        <p class="muted small section-gap">A quarterback and his pass-catchers score on the same plays, so playing them together raises your ceiling. Ranked by the group's combined <strong>Pts vs $</strong> (how far they project above what their salaries say), with total projection breaking ties. Ruled-out players are left out.</p>
-        <div class="row section-gap"><span class="chip-row" id="pd-stack-size"></span></div>
-        <div id="pd-stack-win" class="muted small section-gap" hidden></div>
-        <div id="pd-stack-list" class="section-gap"></div>
-      </details>
+    <div id="pd-build-card" class="card" hidden>
+      <h2>Builder <span class="muted small">— stacks, pieces and whole lineups, built to your rules</span></h2>
+      <div id="pd-build-form"></div>
+      <datalist id="pd-build-players"></datalist>
+      <datalist id="pd-build-sels"></datalist>
+      <div class="row section-gap">
+        <button id="pd-build-go" type="button">Build</button>
+        <button id="pd-build-reset" type="button" class="link">Reset rules</button>
+      </div>
+      <div id="pd-build-msg" class="small muted section-gap"></div>
+      <div id="pd-build-out"></div>
+      <div class="row section-gap"><button id="pd-build-more" class="link" hidden>Show 5 more</button></div>
     </div>
 
     <div id="pd-fill-card" class="card" hidden>
@@ -383,6 +416,8 @@
   <script src="/app.js"></script>
   <script src="/fp-files.js"></script>
   <script src="/paydirt-fill.js"></script>
+  <script src="/paydirt-build.js"></script>
+  <script src="/paydirt-builder-ui.js"></script>
   <script>
     var POSITIONS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'FLEX', 'DST', 'K'];
     var COLUMNS = [
@@ -461,7 +496,7 @@
     }
 
     function hideSlateCards() {
-      ['pd-result', 'pd-fill-card', 'arb-card', 'pd-lineup-card', 'pd-stacks-card', 'pd-res-card'].forEach(function (id) { $(id).hidden = true; });
+      ['pd-result', 'pd-fill-card', 'arb-card', 'pd-lineup-card', 'pd-build-card', 'pd-res-card'].forEach(function (id) { $(id).hidden = true; });
     }
 
     async function openSaved() {
@@ -579,7 +614,7 @@
       $('pd-fill-more').hidden = true;
       fillState.result = null;
       loadLineup();
-      renderStacks();
+      renderStacks('slate');
       showResults(data);
       showArb(data);
       loadSavedLineups().catch(function () {});
@@ -1121,6 +1156,7 @@
       try { localStorage.setItem(lineupKey(), JSON.stringify(lineup.map(function (r) { return r ? r.name : null; }))); } catch (e) { /* private mode */ }
       renderLineup();
       syncFillFromLineup();
+      PaydirtBuilderUI.refresh('lineup');
       if (!quiet) render();
     }
     function toggleLineup(r) {
@@ -1148,6 +1184,10 @@
       var out = sum.filled.filter(function (r) { return r.injury === 'O' || r.injury === 'IR'; });
       if (out.length) warn.push('Ruled out: ' + out.map(function (r) { return r.name; }).join(', ') + '.');
       $('pd-lineup-warn').textContent = warn.join(' ');
+      // What the lineup breaks of the Builder's rules — the cap and the
+      // defense are already said above.
+      var broken = PaydirtBuild.check(sum.filled, PaydirtBuilderUI.rules()).filter(function (t) { return t.indexOf('over FanDuel') !== 0 && !(clash.length && / defense faces /.test(t)); });
+      $('pd-lineup-rules').textContent = broken.length ? 'Against your Builder rules: ' + broken.join('; ') + '.' : '';
       var body = $('pd-lineup');
       body.textContent = '';
       PaydirtFill.LINEUP_SLOTS.forEach(function (slot, i) {
@@ -1251,11 +1291,7 @@
       var sum = lineupSummaryNow();
       if (!id) { showError('Save the slate first — lineups are saved with it.'); return; }
       if (!sum.filled.length) { toast('Your lineup is empty'); return; }
-      var players = lineup.map(function (r, i) {
-        return r ? { slot: PaydirtFill.LINEUP_SLOTS[i], name: r.name, position: r.position, team: r.team, opp: r.opp, salary: r.salary, fpts: r.fpts, fd_id: r.fd_id } : null;
-      });
-      // Keep slot order: an empty slot is stored as an empty player.
-      players = players.map(function (p, i) { return p || { slot: PaydirtFill.LINEUP_SLOTS[i], name: '' }; });
+      var players = lineupPayload(lineup);
       try {
         await apiPost('/api/paydirt/slates/' + id + '/lineups', { name: $('pd-lu-name').value.trim(), players: players });
         $('pd-lu-name').value = '';
@@ -1280,48 +1316,52 @@
       toast(out.count + ' lineup' + (out.count === 1 ? '' : 's') + ' downloaded');
     });
 
-    // ---------- best stacks ----------
-    var stackSize = 1;
-    function renderStacks() {
-      $('pd-stacks-card').hidden = false;
-      var chips = $('pd-stack-size');
-      chips.textContent = '';
-      [[1, 'QB + 1'], [2, 'QB + 2 (double stack)']].forEach(function (o) {
-        var b = el('button', 'chip-btn' + (stackSize === o[0] ? ' on' : ''), o[1]);
-        b.type = 'button';
-        b.addEventListener('click', function () { stackSize = o[0]; renderStacks(); });
-        chips.appendChild(b);
-      });
-      var list = $('pd-stack-list');
-      list.textContent = '';
-      var only = state.win !== 'ALL';
-      $('pd-stack-win').hidden = !only;
-      $('pd-stack-win').textContent = only ? 'Stacks from the ' + winName() + ' games only \u2014 the Kickoff choice above the table (and in Fill the rest) sets this.' : '';
-      var stacks = PaydirtFill.bestStacks(poolRows(), { size: stackSize, limit: 12 });
-      if (!stacks.length) { list.appendChild(el('p', 'muted small', only ? 'No quarterback in the ' + winName() + ' games has a projected receiver.' : 'No quarterback on this slate has a projected receiver.')); return; }
-      stacks.forEach(function (st) {
-        var row = el('div', 'stack-row');
-        var who = el('div', 'who');
-        who.appendChild(el('strong', null, st.players.map(function (p) { return p.name; }).join(' + ')));
-        who.appendChild(el('div', 'alt muted small', st.players[0].team + (st.players[0].opp ? ' v ' + st.players[0].opp : '') + ' · ' +
-          st.players.slice(1).map(function (p) { return p.position; }).join(', ')));
-        row.appendChild(who);
-        row.appendChild(el('span', 'small', money(st.salary) + ' · ' + st.fpts.toFixed(1) + ' proj · ' + (st.over > 0 ? '+' : st.over < 0 ? '−' : '') + Math.abs(st.over).toFixed(1) + ' vs $'));
-        var add = el('button', 'link', 'Add to lineup'); add.type = 'button';
-        add.addEventListener('click', function () {
-          var missed = [];
-          st.players.forEach(function (p) {
-            if (lineupHas(p)) return;
-            var at = PaydirtFill.placeFor(lineup, p);
-            if (at >= 0) lineup[at] = p; else missed.push(p.name);
-          });
-          if (missed.length) toast('No open slot for ' + missed.join(', '));
-          lineupChanged();
-        });
-        row.appendChild(add);
-        list.appendChild(row);
+    // ---------- builder ----------
+    // Stacks, pieces and whole lineups to the owner's rules. The math is
+    // PaydirtBuild (paydirt-build.js, golden-tested) and the form is
+    // PaydirtBuilderUI (paydirt-builder-ui.js); this page only lends them its
+    // pool, its kickoff choice and My lineup, so there is one of each.
+    // (It replaced the "Best stacks" list, whose QB + 1 / QB + 2 by points
+    // above price are still here: Build → A piece → Rank by Pts vs $.)
+    function lineupPayload(list) {
+      return PaydirtFill.LINEUP_SLOTS.map(function (slot, i) {
+        var r = list[i];
+        // Keep slot order: an empty slot is stored as an empty player.
+        return r ? { slot: slot, name: r.name, position: r.position, team: r.team, opp: r.opp, salary: r.salary, fpts: r.fpts, fd_id: r.fd_id } : { slot: slot, name: '' };
       });
     }
+    PaydirtBuilderUI.mount({
+      el: el, money: money, toast: toast,
+      pool: poolRows,
+      rows: function () { return state.rows; },
+      lineup: function () { return lineup; },
+      setLineup: function (players) {
+        lineup = PaydirtFill.emptyLineup();
+        players.forEach(function (p, i) { var r = p && rowByName(p.name); if (r && i < lineup.length) lineup[i] = r; });
+        lineupChanged();
+      },
+      addPlayers: function (players) {
+        var missed = [];
+        players.forEach(function (p) {
+          var r = rowByName(p.name);
+          if (!r || lineupHas(r)) return;
+          var at = PaydirtFill.placeFor(lineup, r);
+          if (at >= 0) lineup[at] = r; else missed.push(p.name);
+        });
+        lineupChanged();
+        return missed;
+      },
+      saveLineup: async function (players, name) {
+        var id = $('pd-saved').value;
+        if (!id) { showError('Save the slate first — lineups are saved with it.'); throw new Error('no slate'); }
+        await apiPost('/api/paydirt/slates/' + id + '/lineups', { name: name, players: lineupPayload(players.map(function (p) { return rowByName(p.name) || p; })) });
+        toast('Lineup saved');
+        await loadSavedLineups();
+      },
+      slateId: function () { return $('pd-saved').value; },
+      poolNote: function () { return state.win === 'ALL' ? '' : ' from the ' + winName() + ' games only'; },
+    });
+    function renderStacks(why) { PaydirtBuilderUI.refresh(why || 'pool'); }
 
     // ---------- results ----------
     function pct(w) { return Math.round((w || 0) * 100) + '%'; }

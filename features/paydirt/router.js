@@ -10,6 +10,7 @@ const dk = require('./lib/dk');
 const results = require('./lib/results');
 const autoscore = require('./lib/autoscore');
 const settings = require('../../lib/settings');
+const PaydirtBuild = require('./public/paydirt-build');
 const schedule = require('../../lib/nfl-schedule');
 const slateGames = require('./lib/slategames');
 
@@ -403,6 +404,33 @@ router.put('/options', async (req, res) => {
   } catch (err) {
     console.error(`PUT /api/paydirt/options: ${err.message}`);
     res.status(500).json({ ok: false, error: 'Could not save Pay Dirt settings.' });
+  }
+});
+
+// ---------- builder rules ----------
+// The Builder's dials (settings 'paydirt.builder'), so the phone and the laptop
+// build to the same rules. Cleaned by the same PaydirtBuild.clean the browser
+// uses — one definition of what a rule may be. Avoid and Lock are this slate's
+// calls and stay in the browser with the slate, never here.
+function cleanBuilder(raw) {
+  const r = PaydirtBuild.clean(raw);
+  r.avoid = []; r.lock = [];
+  return r;
+}
+router.get('/builder', async (req, res) => {
+  try { res.json({ ok: true, data: cleanBuilder(await settings.get('paydirt.builder', {})) }); } catch (err) {
+    console.error(`GET /api/paydirt/builder: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not load the Builder\'s rules.' });
+  }
+});
+router.put('/builder', async (req, res) => {
+  try {
+    const clean = cleanBuilder(req.body || {});
+    await settings.set('paydirt.builder', clean);
+    res.json({ ok: true, data: clean });
+  } catch (err) {
+    console.error(`PUT /api/paydirt/builder: ${err.message}`);
+    res.status(500).json({ ok: false, error: 'Could not save the Builder\'s rules.' });
   }
 });
 
