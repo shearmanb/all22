@@ -6,10 +6,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const MI = require('./module-icon');
 
-test('MODULES: 13 modules, unique ids, well-formed hex hues + required fields', () => {
-  assert.strictEqual(MI.MODULES.length, 13);
+test('MODULES: 14 modules, unique ids, well-formed hex hues + required fields', () => {
+  assert.strictEqual(MI.MODULES.length, 14);
   const ids = MI.MODULES.map((m) => m.id);
-  assert.strictEqual(new Set(ids).size, 13, 'ids must be unique');
+  assert.strictEqual(new Set(ids).size, 14, 'ids must be unique');
   const hex = /^#[0-9A-Fa-f]{6}$/;
   for (const m of MI.MODULES) {
     assert.ok(m.name && m.descriptor && m.glyph, `${m.id} needs name/descriptor/glyph`);
@@ -18,10 +18,10 @@ test('MODULES: 13 modules, unique ids, well-formed hex hues + required fields', 
   }
 });
 
-test('MODULES: the exact 13 ids the app ships, in order', () => {
+test('MODULES: the exact 14 ids the app ships, in order', () => {
   assert.deepStrictEqual(MI.MODULES.map((m) => m.id), [
     'hub', 'combine', 'myrankings', 'bigboard', 'warchest',
-    'playbook', 'edgerush', 'warroom', 'paydirt', 'playerdb', 'notes', 'thewire', 'settings',
+    'playbook', 'edgerush', 'warroom', 'handoff', 'paydirt', 'playerdb', 'notes', 'thewire', 'settings',
   ]);
 });
 

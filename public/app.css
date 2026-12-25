@@ -108,6 +108,28 @@ nav a.active { color: var(--abi, var(--text)); opacity: 1; border-bottom: 2px so
 nav a:hover { color: var(--abi, var(--text)); opacity: 1; text-decoration: none; }
 nav form { margin-left: 10px; }
 
+/* Nav zones (module-nav.js): season-long | weekly | shared tools. The zone is
+   `display: contents`, so every chip stays in the bar's one wrapping row and
+   zoning costs a label, not a line per zone — the bar is sticky and a phone
+   has no height to spare. The label and the zone's first link are one unit. */
+nav .nav-zone { display: contents; }
+nav .nav-zone-lead { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+nav .nav-zone-label {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  min-height: 18px;
+  padding-left: 12px;
+  border-left: 1px solid color-mix(in srgb, var(--abi, var(--text-dim)) 38%, transparent);
+  color: var(--abi, var(--text-dim));
+  opacity: 0.66;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+nav .nav-zone-label:empty { padding-left: 0; }
+
 /* ===== Banners ===== */
 #error-banner {
   display: none;
@@ -234,6 +256,10 @@ select.inline, input.inline { width: auto; }
   gap: 14px;
   margin-top: 16px;
 }
+/* Hub zones: the launcher cards grouped season-long / weekly / shared. */
+.zone { margin-top: 26px; }
+.zone-head { margin: 0; font-size: 1.05rem; }
+.zone .tiles { margin-top: 10px; }
 @media (min-width: 640px) { .tiles { grid-template-columns: 1fr 1fr; } }
 @media (min-width: 960px) { .tiles { grid-template-columns: 1fr 1fr 1fr; } }
 .tile {

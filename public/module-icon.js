@@ -1,6 +1,6 @@
 // ModuleIcon — All22's wayfinding identity layer. One file, no build step, no deps.
 //
-// Each of the 11 modules owns a PERMANENT hue that never re-themes per team.
+// Each module owns a PERMANENT hue that never re-themes per team.
 // The NFL team theme (public/theme.js) owns chrome/nav/active-state; module hues
 // are wayfinding ONLY, drawn as tinted duotone chips — never large background
 // fills — so the theme's "max 1-2 background colors" rule stays intact.
@@ -34,6 +34,7 @@
     { id: 'playbook',   name: 'Playbook',    descriptor: 'Draft log',       hue: '#E06B5B', hueLight: '#EB8F83', glyph: `<circle cx="6" cy="6" r="2.3"/><path d="M6 8.4c0 5.6 11 2.3 11 9.4"/><path d="M14 15.5l3 3 3-3"/><path d="M3.4 20l2.6-2.6M6 20l-2.6-2.6"/>` },
     { id: 'edgerush',   name: 'Edge Rush',   descriptor: 'ADP intel',       hue: '#3ECFE8', hueLight: '#71DEF0', glyph: `<path d="M13.5 2.5 5.5 13h5l-2 8.5L18.5 10h-5z"/>` },
     { id: 'warroom',    name: 'War Room',    descriptor: 'Live draft',      hue: '#D96BA8', hueLight: '#E495C1', glyph: `<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9.2 9.5v10M14.8 9.5v10"/><circle cx="6.4" cy="14" r="1.3" fill="currentColor" stroke="none"/>` },
+    { id: 'handoff',    name: 'Handoff',     descriptor: 'Weekly uploads',  hue: '#C77DDB', hueLight: '#D9A3E8', glyph: `<path d="M4 8h13"/><path d="M13.5 4.5 17 8l-3.5 3.5"/><path d="M20 16H7"/><path d="M10.5 12.5 7 16l3.5 3.5"/>` },
     { id: 'paydirt',    name: 'Pay Dirt',    descriptor: 'DFS value',       hue: '#B7D84B', hueLight: '#CBE47A', glyph: `<circle cx="12" cy="12" r="8.5"/><path d="M12 6.5v11"/><path d="M14.8 9.2c0-1.1-1.2-1.8-2.8-1.8s-2.8.8-2.8 1.9 1.1 1.6 2.8 2 2.8.9 2.8 2-1.2 1.9-2.8 1.9-2.8-.7-2.8-1.8"/>` },
     { id: 'playerdb',   name: 'Player DB',   descriptor: 'Player registry', hue: '#7E8CE0', hueLight: '#A2ADEB', glyph: `<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.6 3.4 2.9 7.5 2.9s7.5-1.3 7.5-2.9v-13"/><path d="M4.5 12c0 1.6 3.4 2.9 7.5 2.9s7.5-1.3 7.5-2.9"/>` },
     { id: 'notes',      name: 'Notes',       descriptor: 'Scratchpad',      hue: '#8BC96A', hueLight: '#A9D98F', glyph: `<path d="M5.5 3.5H15l4 4V20.5H5.5z"/><path d="M15 3.5v4h4"/><path d="M8.5 12h7M8.5 15.5h5"/>` },

@@ -19,6 +19,9 @@
     <a href="/auction.html">War Chest</a>
     <a href="/drafts.html">Playbook</a>
     <a href="/adp.html">Edge Rush</a>
+    <a href="/warroom.html">War Room</a>
+    <a href="/handoff.html">Handoff</a>
+    <a href="/paydirt.html">Pay Dirt</a>
     <a href="/players.html">Player DB</a>
     <a href="/notes.html">Notes</a>
     <a href="/wire.html">The Wire</a>
@@ -33,90 +36,103 @@
       <p>Ingest rankings, blend them into yours, track drafts, watch ADP — decide, don't copy-paste.</p>
     </header>
 
-    <div class="tiles">
-      <a class="tile" href="/combine.html">
-        <h2>Combine</h2>
-        <p class="muted">Rankings hub — screenshot or paste any ranker's list, one click to ingest, normalize and store. Compare rankers, export to Underdog / Yahoo / FantasyPros.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-combine"></span>
-      </a>
+    <section class="zone" data-zone="season">
+      <h2 class="zone-head">Season-long <span class="muted small">&mdash; redraft, best ball and auction drafts</span></h2>
+      <div class="tiles">
+        <a class="tile" href="/combine.html">
+          <h2>Combine</h2>
+          <p class="muted">Rankings hub — screenshot or paste any ranker's list, one click to ingest, normalize and store. Compare rankers, export to Underdog / Yahoo / FantasyPros.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-combine"></span>
+        </a>
 
-      <a class="tile" href="/handoff.html">
-        <h2>Handoff</h2>
-        <p class="muted">Weekly uploads for Underdog and FanDuel — drop in Underdog's CSV, your rankings and FanDuel's salaries; get Underdog's file back in your order and a Pay Dirt slate saved.</p>
-        <span class="tile-go">Open &rarr;</span>
-      </a>
+        <a class="tile" href="/myrankings.html">
+          <h2>My Rankings</h2>
+          <p class="muted">The blender — pick the rankers you trust, weight them, and mesh a consensus of your own. Saved runs, risers/fallers over time, export anywhere.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-myrankings"></span>
+        </a>
 
-      <a class="tile" href="/drafts.html">
-        <h2>Playbook</h2>
-        <p class="muted">Draft log &amp; analysis — capture mock and Best Ball drafts from Underdog and FantasyPros, review strategy and exposure.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-playbook"></span>
-      </a>
+        <a class="tile" href="/boards.html">
+          <h2>Big Board</h2>
+          <p class="muted">Hand-built player lists — drag-and-drop, search to add, ordered by you. A Zero RB target list, sleepers, handcuffs; independent of your ingested rankings.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-boards"></span>
+        </a>
 
-      <a class="tile" href="/boards.html">
-        <h2>Big Board</h2>
-        <p class="muted">Hand-built player lists — drag-and-drop, search to add, ordered by you. A Zero RB target list, sleepers, handcuffs; independent of your ingested rankings.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-boards"></span>
-      </a>
+        <a class="tile" href="/adp.html">
+          <h2>Edge Rush</h2>
+          <p class="muted">ADP intelligence — collected automatically every day for each of your league shapes; risers, fallers and freshness.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-adp"></span>
+        </a>
 
-      <a class="tile" href="/auction.html">
-        <h2>War Chest</h2>
-        <p class="muted">Auction budget calculator — plan a $ for every roster slot, pencil players in as you bid, always know your max bid and what's left to spend.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-auction"></span>
-      </a>
+        <a class="tile" href="/auction.html">
+          <h2>War Chest</h2>
+          <p class="muted">Auction budget calculator — plan a $ for every roster slot, pencil players in as you bid, always know your max bid and what's left to spend.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-auction"></span>
+        </a>
 
-      <a class="tile" href="/notes.html">
-        <h2>Notes</h2>
-        <p class="muted">The scratchpad — "that's interesting," jotted in two seconds, researched later.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-notes"></span>
-      </a>
+        <a class="tile" href="/warroom.html">
+          <h2>War Room</h2>
+          <p class="muted">Live draft recorder — run your in-person draft from your phones: record picks (two people at once), watch the board fill, and draft off your own cheat sheet with % available at your next pick.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-warroom"></span>
+        </a>
 
-      <a class="tile" href="/myrankings.html">
-        <h2>My Rankings</h2>
-        <p class="muted">The blender — pick the rankers you trust, weight them, and mesh a consensus of your own. Saved runs, risers/fallers over time, export anywhere.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-myrankings"></span>
-      </a>
+        <a class="tile" href="/drafts.html">
+          <h2>Playbook</h2>
+          <p class="muted">Draft log &amp; analysis — capture mock and Best Ball drafts from Underdog and FantasyPros, review strategy and exposure.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-playbook"></span>
+        </a>
+      </div>
+    </section>
 
-      <a class="tile" href="/adp.html">
-        <h2>Edge Rush</h2>
-        <p class="muted">ADP intelligence — collected automatically every day for each of your league shapes; risers, fallers and freshness.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-adp"></span>
-      </a>
+    <section class="zone" data-zone="weekly">
+      <h2 class="zone-head">Weekly <span class="muted small">&mdash; DFS and weekly contests</span></h2>
+      <div class="tiles">
+        <a class="tile" href="/handoff.html">
+          <h2>Handoff</h2>
+          <p class="muted">Weekly uploads for Underdog and FanDuel — drop in Underdog's CSV, your rankings and FanDuel's salaries; get Underdog's file back in your order and a Pay Dirt slate saved.</p>
+          <span class="tile-go">Open &rarr;</span>
+        </a>
 
-      <a class="tile" href="/players.html">
-        <h2>Player DB</h2>
-        <p class="muted">The master player registry — search any player, see the names every site uses for him, teach new aliases.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-players"></span>
-      </a>
+        <a class="tile" href="/paydirt.html">
+          <h2>Pay Dirt</h2>
+          <p class="muted">FanDuel value — Fantasy Points' weekly projections against FanDuel salaries: points per $1K for every player on the slate, sortable and searchable.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-paydirt"></span>
+        </a>
+      </div>
+    </section>
 
-      <a class="tile" href="/wire.html">
-        <h2>The Wire</h2>
-        <p class="muted">News desk — headlines from every site you follow in one place, with a link out when there's no feed. Add or drop sources in Settings.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-wire"></span>
-      </a>
+    <section class="zone" data-zone="shared">
+      <h2 class="zone-head">Shared tools <span class="muted small">&mdash; used by both sides</span></h2>
+      <div class="tiles">
+        <a class="tile" href="/players.html">
+          <h2>Player DB</h2>
+          <p class="muted">The master player registry — search any player, see the names every site uses for him, teach new aliases.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-players"></span>
+        </a>
 
-      <a class="tile" href="/paydirt.html">
-        <h2>Pay Dirt</h2>
-        <p class="muted">FanDuel value — Fantasy Points' weekly projections against FanDuel salaries: points per $1K for every player on the slate, sortable and searchable.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-paydirt"></span>
-      </a>
+        <a class="tile" href="/notes.html">
+          <h2>Notes</h2>
+          <p class="muted">The scratchpad — "that's interesting," jotted in two seconds, researched later.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-notes"></span>
+        </a>
 
-      <a class="tile" href="/warroom.html">
-        <h2>War Room</h2>
-        <p class="muted">Live draft recorder — run your in-person draft from your phones: record picks (two people at once), watch the board fill, and draft off your own cheat sheet with % available at your next pick.</p>
-        <span class="tile-go">Open &rarr;</span>
-        <span class="tile-stat" id="stat-warroom"></span>
-      </a>
-    </div>
+        <a class="tile" href="/wire.html">
+          <h2>The Wire</h2>
+          <p class="muted">News desk — headlines from every site you follow in one place, with a link out when there's no feed. Add or drop sources in Settings.</p>
+          <span class="tile-go">Open &rarr;</span>
+          <span class="tile-stat" id="stat-wire"></span>
+        </a>
+      </div>
+    </section>
 
     <section class="section-gap">
       <h2>Data health</h2>
